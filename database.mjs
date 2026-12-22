@@ -1,3 +1,4 @@
+import {migratePrint} from './print.mjs'
 import {migrateDemand} from './demand.mjs'
 import {migrateAnalytics} from './analytics.mjs'
 import {migrateSerials} from './serials.mjs'
@@ -60,5 +61,6 @@ export function openDatabase(path){
  migrateSerials({db,one,tx})
  migrateAnalytics({db,one,tx})
  migrateDemand({db,one,tx})
+ migratePrint({db,one,tx})
  return {db,run,one,all,tx}
 }

@@ -22,7 +22,7 @@ export const policy={
  editor:['display.edit','display.schedule','genres.edit'],
  moderator:['review.claim','review.read','review.decide','review.hold','complaint.handle'],
  rights:['serial.manage','license.handle','case.handle','appeal.handle'],
- support:['ticket.reply','ticket.manage','order.lookup','refund.request','mail.retry'],
+ support:['print.manage','ticket.reply','ticket.manage','order.lookup','refund.request','mail.retry'],
  finance:['analytics.read','analytics.cost','promo.prepare','payment.read','payment.prepare','reconcile.read'],
  controller:['promo.approve','payment.read','payment.approve','reconcile.read'],
  admin:['account.manage','session.revoke','role.invite','role.assign','role.confirm','role.revoke','settings.manage','access.log'],
@@ -34,6 +34,7 @@ export function permissions(role){
  return Object.keys(roles).slice(0,Object.keys(roles).indexOf(role)+1).flatMap(k=>policy[k])
 }
 export const descriptions={
+ 'print.manage':'Обработка печатных заказов',
  'analytics.read':'Аналитика привлечения и продаж','analytics.cost':'Учёт расходов на привлечение',
  'serial.manage':'Дела о сроках публикации',
  'promo.own':'Акции на свои книги','promo.prepare':'Подготовка акций площадки','promo.approve':'Согласование акций площадки',

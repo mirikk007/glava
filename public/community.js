@@ -8,7 +8,7 @@ const reviews=n=>noun(n,'отзыв','отзыва','отзывов')
 const action=(a,t,id='',style='text',img='',title='')=>btn('social',t,style,img,a+':'+id,title)
 const followBy=id=>S.following?.find(d=>d.author===id)
 const stars=(n,size=16)=>`<span aria-label="${n} из 5" class="stars">${[1,2,3,4,5].map(i=>'<span class="'+(i<=Math.round(n)?'lit':'')+'">'+icon('Star',size,true)+'</span>').join('')}</span>`
-const label={deadline:'Сроки публикации',chapter:'Новая глава',book:'Новая книга',review:'Отзыв о книге',comment:'Комментарий',reply:'Ответ',service:'Сообщение'}
+const label={print:'Печатный заказ',deadline:'Сроки публикации',chapter:'Новая глава',book:'Новая книга',review:'Отзыв о книге',comment:'Комментарий',reply:'Ответ',service:'Сообщение'}
 const glyph={chapter:'BookOpen',book:'LibraryBig',review:'Star',comment:'MessageSquare',reply:'MessageSquare',service:'Bell'}
 export function bell(){
  if(!S.me||staff())return ''
@@ -56,7 +56,7 @@ export function notifications(){
   return `<article class="feeditem ${n.seen?'':'fresh'}"><span class="feedicon">${icon(glyph[n.kind]||'Bell')}</span><div class="grow">
   <div class="row"><strong>${label[n.kind]}</strong><small>${when(n.created)}</small></div>
   <p>${esc(n.body)}</p>
-  ${b?action('open',n.kind==='chapter'?'К новой главе':['book','deadline'].includes(n.kind)?'Открыть книгу':'К обсуждению',n.id):n.book?'<small>Книга сейчас недоступна</small>':''}
+  ${n.kind==='print'?link('account/prints','К печатным заказам','text'):b?action('open',n.kind==='chapter'?'К новой главе':['book','deadline'].includes(n.kind)?'Открыть книгу':'К обсуждению',n.id):n.book?'<small>Книга сейчас недоступна</small>':''}
   </div>${action('seen','',n.id,'round',n.seen?'Mail':'Check',n.seen?'Отметить непрочитанным':'Отметить прочитанным')}</article>`
  }).join(''):empty('Здесь пока пусто')}`
 }

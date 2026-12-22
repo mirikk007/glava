@@ -10,7 +10,7 @@ export function demandCards(book){
  return `<section class="pilot-offers" aria-label="Пилотные предложения">${book.offers.map(o=>`<article>
   <h3>${title[o.kind]} · ${money(o.price)}</h3><p>${esc(o.terms)}</p>
   <small>${o.kind==='print'?'Цена включает доставку.':'Цена за 30 дней.'} Заявка без оплаты.</small>
-  ${o.requested?'<p role="status">Заявка принята</p>':btn('demand','Оставить заявку','secondary','',o.id)}
+  ${o.requested?'<p role="status">Заявка принята</p>'+(o.kind==='print'?'<a href="#account/prints" class="text">К печатным заказам</a>':''):btn('demand','Оставить заявку','secondary','',o.id)}
  </article>`).join('')}</section>`
 }
 

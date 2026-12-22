@@ -1,3 +1,4 @@
+import {printing} from './print.mjs'
 import {demand,demandState} from './demand.mjs'
 import {analytics,channelName} from './analytics.mjs'
 import {checkDeadlines,publishSerial,reserve,serialAction,serialDraft,serialState,validateSerial} from './serials.mjs'
@@ -82,7 +83,7 @@ export function makeAPI(db,{demo=false}={}){
    return {...data.chapters[i],full}
   }
   check(u,'Войдите в аккаунт',401)
-  const handled=demand(ctx)??analytics(ctx)??serialAction(ctx)??promotionAction(ctx)??community(ctx)??manageAccess(ctx)??operations(ctx)
+  const handled=printing(ctx)??demand(ctx)??analytics(ctx)??serialAction(ctx)??promotionAction(ctx)??community(ctx)??manageAccess(ctx)??operations(ctx)
   if(handled!==undefined)return handled
   if(['profile','ticket','refund','bookmark','pin','progress','become'].includes(action))requireRight('personal.use')
   if(action==='profile'){

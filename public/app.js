@@ -1,3 +1,4 @@
+import {printDialog,submitPrint} from './printing.js'
 import {demandDialog,observeDemand,submitDemand} from './demand.js'
 import {serialDialog,submitSerial} from './serials.js'
 import {promotionDialog,submitPromotion} from './promotions.js'
@@ -107,6 +108,7 @@ async function click(el){
    if(!S.me&&v!=='jump:')return login(location.hash.slice(1),'login',{act,pendingValue:v})
    return socialAction(v,render)
   case 'serial':return serialDialog(id)
+  case 'printstep':return printDialog(id,key)
   case 'demand':
    if(!S.me)return login(location.hash.slice(1),'login',{act,id})
    return demandDialog(id)
@@ -139,6 +141,7 @@ document.addEventListener('submit',async e=>{
   if(f.id==='promotionform'){await submitPromotion(f,data);return render(true)}
   if(f.id==='socialform')return await socialSubmit(f,render)
   if(['task','lookup'].includes(f.id))return await handleTask(f,render)
+  if(f.id==='printform'){await submitPrint(f,data);return render(true)}
   if(f.id==='demandperiod')return change('admin/demand?'+new URLSearchParams(data))
   if(f.id==='demandrequest'||f.classList.contains('demandsetup')){
    await submitDemand(f,data)

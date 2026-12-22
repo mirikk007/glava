@@ -1,4 +1,5 @@
 import {salePaused,dateTime} from './serials.js'
+import {printPage} from './printing.js'
 import {subscriptions,notifications,history,discussion} from './community.js'
 import {$,S,api,esc,icon,btn,link,cover,cards,empty,option,getBook,full,shelf,staff,initials,dialog,pageTitle,roles,table,tabs,badge,date,money,go,error} from './ui.js'
 import {checkout} from './store.js'
@@ -25,15 +26,15 @@ export function accountMenu(){
  ${!staff()?link('account/following','Мои подписки','secondary','Users')+link('account/notes','Уведомления · '+S.unread,'secondary','Bell'):''}
  ${(S.demos?btn('switch','Сменить демо-кабинет','secondary','Users'):'')+btn('logout','Выйти','plain','LogOut')}</div>`)
 }
-export function account(tab='profile'){
+export async function account(tab='profile'){
  const u=S.me;pageTitle('Личный кабинет')
  if(staff())return link("admin","Вернуться к управлению","primary")
  const help=`<form id="ticket" class="stack panel"><h3>Написать в поддержку</h3><label>Вопрос или жалоба<textarea required name="message" maxlength="1500" placeholder="Укажите книгу или номер заказа"></textarea></label><button class="primary">Отправить</button></form>${S.tickets.map(t=>`<div class="panel"><b>Обращение №${t.id}</b><p>${esc(t.message)}</p><div class="notice">${esc(t.answer)||'Ждёт ответа'}</div>${t.status==='closed'?btn('desk','Открыть повторно','text','','reopen:'+t.id):''}</div>`).join('')}`
  const cases=S.myCases.map(c=>`<div class="panel"><b>Дело №${c.id}</b><p>${esc(c.details)}</p><p>${esc(c.decision)||'На рассмотрении'}</p>${c.state==='closed'&&!c.previous&&!c.appealed&&(!c.post||(c.hidden_post?!c.own:c.own))?btn('desk','Обжаловать','text','','appeal:'+c.id):''}</div>`).join('')
- const sections=[['profile','Профиль'],['following','Подписки'],['reviews','Мои оценки'],['notes','Уведомления'+(S.unread?' ('+S.unread+')':'')],['help','Поддержка'],['cases','Мои дела']]
+ const sections=[['profile','Профиль'],['prints','Печатные заказы'],['following','Подписки'],['reviews','Мои оценки'],['notes','Уведомления'+(S.unread?' ('+S.unread+')':'')],['help','Поддержка'],['cases','Мои дела']]
  const title=sections.find(([key])=>key===tab)?.[1]||'Профиль'
  pageTitle(title)
- return `<section class="personal"><aside><div class="person"><div class="avatar">${initials(u.name)}</div><div><b>${esc(u.name)}</b><small>${roles[u.role]}</small></div></div>${tabs('account',sections,tab)}</aside><div class="narrow"><h1>${title}</h1>${tab==='following'?subscriptions():tab==='reviews'?history():tab==='cases'?cases||empty('Обращений пока нет'):tab==='notes'?notifications():tab==='help'?help:`<form class="stack panel" id="profile"><div class="muted">${esc(u.email||'Демо-профиль')}</div>
+ return `<section class="personal"><aside><div class="person"><div class="avatar">${initials(u.name)}</div><div><b>${esc(u.name)}</b><small>${roles[u.role]}</small></div></div>${tabs('account',sections,tab)}</aside><div class="narrow"><h1>${title}</h1>${tab==='prints'?await printPage():tab==='following'?subscriptions():tab==='reviews'?history():tab==='cases'?cases||empty('Обращений пока нет'):tab==='notes'?notifications():tab==='help'?help:`<form class="stack panel" id="profile"><div class="muted">${esc(u.email||'Демо-профиль')}</div>
  <label>${u.role==='author'?'Псевдоним':'Имя'}<input required name="name" maxlength="100" value="${esc(u.name)}"></label><label>О себе ${u.role==='author'?'(видно на странице автора)':''}<textarea name="bio" maxlength="800">${esc(u.bio)}</textarea></label><button class="primary">Сохранить</button></form>
  ${S.demos?btn('switch','Демо-кабинеты','secondary','Users'):''} ${btn('logout','Выйти','plain','LogOut')}`}</div></section>`
 }
