@@ -1,4 +1,5 @@
 import test from 'node:test'
+import {analyzeEdition} from './ai-review.mjs'
 import assert from 'node:assert/strict'
 import { openDatabase } from './database.mjs'
 import { makeAPI } from './api.mjs'
@@ -764,4 +765,115 @@ test('Фонд без чтений остаётся в резерве, доср�
    assert.throws(()=>reader('read',{id:book,chapter:1}),{status:402})
   }
  }
+})
+
+test('Фрагмент платной книги, приватная корзина и решение ИИ по назначенной версии',t=>{
+ const {db,reader,guest,author,moderator,support}=setup(t)
+ const price=199,title='Проверка фрагмента'
+ const data={title,price,age:'16+',genre:'Проза',description:'Аннотация',chapters:[{title:'Первая',text:'А'.repeat(90)},{title:'Вторая',text:'Б'.repeat(8)}]}
+ const {id,version}=author('save',{data,submit:true,rights:true})
+ moderator('claimreview',{id,version})
+ assert.throws(()=>moderator('review',{id,version,mode:'ai'}),{status:409})
+ db.run("INSERT INTO ai_reviews VALUES(?,?,'local','allow','[]')",id,version)
+ assert.throws(()=>support('draft',{id}),{status:403})
+ assert.equal(author('draft',{id}).ai,undefined)
+ assert.equal(moderator('draft',{id}).ai.state,'allow')
+ moderator('review',{id,version,mode:'ai'})
+ assert.equal(guest('read',{id,chapter:0}).text,'А'.repeat(10))
+ assert.throws(()=>guest('read',{id,chapter:1}),{status:402})
+ assert.throws(()=>guest('cartadd',{id}),{status:401})
+ reader('cartadd',{id})
+ reader('cartadd',{id})
+ assert.deepEqual(reader('state').cart,[id])
+ assert.deepEqual(author('state').cart,[])
+ reader('purchase',{id,price,title})
+ assert.deepEqual(reader('state').cart,[])
+ assert.equal(reader('read',{id,chapter:1}).text,'Б'.repeat(8))
+})
+
+test('Сканы не попадают в каталог, сервер отдаёт только целые страницы фрагмента',t=>{
+ const {guest,reader,author,moderator}=setup(t)
+ const scan='data:image/jpeg;base64,/9j/AAD/2Q=='
+ const data={title:'Скан',price:250,age:'16+',genre:'Проза',description:'Аннотация',edition:'scan',
+  chapters:Array.from({length:20},(_,i)=>({title:'Страница '+(i+1),text:'',scan}))}
+ assert.throws(()=>author('save',{data:{...data,chapters:data.chapters.slice(0,9)},submit:true,rights:true}))
+ const {id,version}=author('save',{data,submit:true,rights:true})
+ moderator('claimreview',{id,version})
+ moderator('review',{id,version,approve:true})
+ const published=guest('state').books.find(b=>b.id===id)
+ assert.equal(published.edition,'scan')
+ assert.equal(published.previewPages,2)
+ assert.ok(!JSON.stringify(published).includes(scan))
+ assert.equal(guest('read',{id,chapter:1}).scan,scan)
+ assert.throws(()=>guest('read',{id,chapter:2}),{status:402})
+ reader('purchase',{id,title:data.title,price:data.price})
+ assert.equal(reader('read',{id,chapter:19}).scan,scan)
+})
+
+test('ИИ проверяет все части, отправляет сканы локальной модели и отклоняет неполный ответ',async()=>{
+ const requests=[]
+ const fetcher=async(url,options)=>{
+  assert.equal(url,'http://127.0.0.1:11434/api/generate')
+  assert.equal(options.redirect,'error')
+  requests.push(JSON.parse(options.body))
+  return {ok:true,json:async()=>({done:true,done_reason:'stop',response:JSON.stringify({risk:requests.length===3,summary:'Вывод'})})}
+ }
+ const edition={age:'16+',chapters:[{text:'А'.repeat(5400)},{scan:'data:image/jpeg;base64,/9j/AAD/2Q=='}]}
+ const result=await analyzeEdition(edition,'local',{fetcher})
+ assert.equal(result.state,'flag')
+ assert.equal(result.report.length,3)
+ assert.deepEqual(requests[2].images,['/9j/AAD/2Q=='])
+ await assert.rejects(()=>analyzeEdition(edition,'local',{fetcher:async()=>({ok:true,json:async()=>({done:true,done_reason:'length'})})}))
+})
+
+test('Корзина одной оплатой, повтор запроса, изоляция, сверка и отдельный возврат',t=>{
+ const {db,reader,client,finance,controller}=setup(t)
+ const other=client()
+ other('register',{name:'Другой читатель',email:'cart-other@example.invalid',password:'cart-test-pass'})
+ const items=[2,7]
+ for(const id of items)reader('cartadd',{id})
+ const snapshot=reader('cartquote',{items})
+ assert.equal(reader('cartquote',{items:[7,2,2]}).id,snapshot.id)
+ assert.equal(snapshot.state,'pending')
+ assert.equal(snapshot.items[0].royalty,undefined)
+ assert.throws(()=>other('checkoutview',{id:snapshot.id}),{status:404})
+ assert.throws(()=>other('cartpay',{id:snapshot.id,total:snapshot.total,test:true}),{status:404})
+ assert.throws(()=>reader('checkoutreconcile'),{status:403})
+ assert.throws(()=>reader('read',{id:7,chapter:1}),{status:402})
+ const request={id:snapshot.id,total:snapshot.total,test:true}
+ assert.throws(()=>reader('cartpay',{...request,total:1}),{status:409})
+ db.run("UPDATE books SET live=json_set(live,'$.price',400) WHERE id=7")
+ assert.throws(()=>reader('cartpay',request),{status:409})
+ assert.equal(db.one('SELECT count(*) n FROM orders WHERE checkout=?',snapshot.id).n,0)
+ assert.deepEqual(reader('state').cart,items)
+ const renewed=reader('cartquote',{items})
+ const payment={...request,id:renewed.id,total:renewed.total}
+ const paid=reader('cartpay',payment)
+ assert.equal(paid.state,'paid')
+ assert.deepEqual(reader('cartpay',payment).orders,paid.orders)
+ assert.equal(reader('state').notifications.filter(n=>n.kind==='checkout').length,1)
+ assert.deepEqual(reader('state').cart,[])
+ for(const id of items)assert.ok(reader('read',{id,chapter:1}).full)
+ const order=paid.orders.find(o=>o.book===7)
+ reader('refund',{id:order.id,reason:'Возврат одной книги'})
+ finance('settle',{type:'refund',id:order.id});controller('settle',{type:'refund',id:order.id})
+ assert.throws(()=>reader('read',{id:7,chapter:1}),{status:402})
+ assert.ok(reader('read',{id:2,chapter:1}).full)
+ assert.equal(reader('checkoutview',{id:paid.id}).net,paid.total-order.amount)
+ const [report]=finance('checkoutreconcile')
+ assert.deepEqual([report.gross,report.total,report.refunded,report.actual_count,report.expected_count],[paid.total,paid.total,order.amount,2,2])
+})
+test('Истёкшее и отменённое оформление не открывают чтение',t=>{
+ const {reader,db}=setup(t)
+ reader('cartadd',{id:7})
+ const items=[7],first=reader('cartquote',{items})
+ db.run('UPDATE checkouts SET expires=? WHERE id=?',Date.now(),first.id)
+ assert.equal(reader('checkoutview',first).state,'expired')
+ assert.throws(()=>reader('cartpay',{...first,test:true}),{status:409})
+ const second=reader('cartquote',{items})
+ assert.notEqual(second.id,first.id)
+ reader('cartcancel',second)
+ assert.equal(reader('checkoutlist')[0].state,'cancelled')
+ assert.throws(()=>reader('cartpay',{...second,test:true}),{status:409})
+ assert.throws(()=>reader('read',{id:7,chapter:1}),{status:402})
 })

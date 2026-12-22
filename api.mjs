@@ -1,10 +1,12 @@
+import {checkoutAction,createSale,saleTerms} from './checkout.mjs'
+import {cartAction,scanPages,previewCount,previewText} from './editions.mjs'
 import {fundAction} from './pass-fund.mjs'
 import {passAction,passExpiry} from './passes.mjs'
 import {printing} from './print.mjs'
 import {demand,demandState} from './demand.mjs'
 import {analytics,channelName} from './analytics.mjs'
 import {checkDeadlines,publishSerial,reserve,serialAction,serialDraft,serialState,validateSerial} from './serials.mjs'
-import {promotionAction,promotionState,quote} from './promotions.mjs'
+import {promotionAction,promotionState} from './promotions.mjs'
 import {chapterKeys} from './community-schema.mjs'
 import {community,decorate,publishUpdates} from './community.mjs'
 import {authentication,active,publicUser,check,valid,str,effective,manageAccess} from './security.mjs'
@@ -18,7 +20,7 @@ function extract(text=''){
  const end=line.slice(0,160).search(/[.!?](?=\s[^.!?]*$)/)
  return end>82?line.slice(0,end+1):line.slice(0,155).replace(/\s+\S*$/,'')+'…'
 }
-const publicBook=data=>({...mask(data),extract:extract(data.chapters[0]?.text)})
+const publicBook=data=>({...mask(data),extract:data.edition==='scan'?'':extract(data.price?previewText(data):data.chapters[0]?.text),previewPages:data.edition==='scan'?previewCount(data):1})
 const mask=({chapters,...data})=>({...data,chapters:chapters.map(c=>c.title),keys:chapters.map(c=>c.key)})
 export function makeAPI(db,{demo=false}={}){
  const {run,one,all,tx}=db
@@ -65,7 +67,7 @@ export function makeAPI(db,{demo=false}={}){
    const orders=uid?all('SELECT * FROM orders WHERE user=? ORDER BY id DESC',uid):[]
    const books=all('SELECT b.*,u.name author,u.bio,u.blocked,u.verified,u.license_until FROM books b JOIN users u ON b.owner=u.id WHERE b.live IS NOT NULL ORDER BY rank DESC,b.id DESC')
    .filter(b=>visible(b)||owns(uid,b.id)).map(b=>({...publicBook(json(b.live)),id:b.id,author:b.author,bio:b.bio,owner:b.owner,hidden:!visible(b),rank:b.rank,owned:owns(uid,b.id),passUntil:visible(b)?passUntil(uid,b.id):null,schedule:one('SELECT state,next_due,finish_due,revision FROM serials WHERE book=?',b.id)||null}))
-   const result={me:u?publicUser(u):null,books,orders,
+   const result={cart:uid?all('SELECT book FROM cart WHERE user=?',uid).map(r=>r.book):[],me:u?publicUser(u):null,books,orders,
     shelf:uid?all('SELECT * FROM shelf WHERE user=? ORDER BY updated DESC',uid):[],
     tickets:uid?all('SELECT id,message,answer,status,history,created FROM tickets WHERE user=? ORDER BY id DESC',uid):[]}
    if(author){
@@ -82,11 +84,17 @@ export function makeAPI(db,{demo=false}={}){
    check(b?.live&&(visible(b)||owns(uid,id)),'Книга недоступна',404)
    const data=json(b.live),full=!data.price||owns(uid,id)||uid===b.owner||passUntil(uid,id)>Date.now()
    valid(Number.isInteger(i)&&data.chapters[i],'Глава не найдена')
-   check(full||i===0,'Сначала купите книгу',402)
-   return {...data.chapters[i],full}
+   const chapter=data.chapters[i]
+   if(full)return {...chapter,full}
+   if(data.edition==='scan'){
+    check(i<previewCount(data),'Сначала купите книгу',402)
+    return {key:chapter.key,title:chapter.title,scan:chapter.scan,full:false}
+   }
+   check(i===0,'Сначала купите книгу',402)
+   return {key:chapter.key,title:'Ознакомительный фрагмент',text:previewText(data),full:false}
   }
   check(u,'Войдите в аккаунт',401)
-  const handled=fundAction(ctx)??passAction(ctx)??printing(ctx)??demand(ctx)??analytics(ctx)??serialAction(ctx)??promotionAction(ctx)??community(ctx)??manageAccess(ctx)??operations(ctx)
+  const handled=checkoutAction(ctx)??cartAction(ctx)??fundAction(ctx)??passAction(ctx)??printing(ctx)??demand(ctx)??analytics(ctx)??serialAction(ctx)??promotionAction(ctx)??community(ctx)??manageAccess(ctx)??operations(ctx)
   if(handled!==undefined)return handled
   if(['profile','ticket','refund','bookmark','pin','progress','become'].includes(action))requireRight('personal.use')
   if(action==='profile'){
@@ -156,15 +164,16 @@ export function makeAPI(db,{demo=false}={}){
    valid(Number.isInteger(price)&&price>=0&&price<=100000,'Допустимая цена от 0 до 100 000 ₽')
    valid(Array.isArray(source.chapters)&&source.chapters.length<=100,'Допустимо до 100 глав')
    const previous=json(b?.draft||'{}')
-   const chapters=chapterKeys(source.chapters.map(c=>({key:c.key,title:str(c.title,160),text:str(c.text,300000)})),previous.chapters)
+   const chapters=scanPages(source,chapterKeys(source.chapters.map(c=>({key:c.key,title:str(c.title,160),text:str(c.text,300000)})),previous.chapters))
    valid(!source.chapters.some(c=>c.text.length>300000),'Глава превышает 300 000 символов')
    const cover=source.cover
    valid(!cover||cover===previous.cover||(/^data:image\/jpeg;base64,[a-zA-Z0-9+/=]+$/.test(cover)&&cover.length<950000),'Нужна обложка JPEG до 690 КБ после сжатия')
-   const data={title:str(source.title,150),description:str(source.description,3000),genre:str(source.genre,60),age:str(source.age,4),series:str(source.series,100),volume:Number(source.volume)||null,price,chapters,...serialDraft(source),cover:cover||''}
+   const data={title:str(source.title,150),description:str(source.description,3000),genre:str(source.genre,60),age:str(source.age,4),series:str(source.series,100),volume:Number(source.volume)||null,price,chapters,edition:source.edition==='scan'?'scan':'text',...serialDraft(source),cover:cover||''}
    if(p.submit){
     valid(!data.volume||(data.series&&Number.isInteger(data.volume)&&data.volume>=1&&data.volume<=9999),'Укажите серию и номер тома от 1 до 9999')
-    valid(data.title&&data.genre&&data.description&&data.age&&chapters.length&&chapters.every(c=>c.title&&c.text),'Заполните карточку, названия и текст глав')
-    valid(!price||chapters.length>=2,'Для продажи нужны фрагмент и минимум одна закрытая глава')
+    valid(data.title&&data.genre&&data.description&&data.age&&chapters.length&&chapters.every(c=>c.title&&(data.edition==='scan'?c.scan:c.text)),'Заполните карточку, названия и текст глав')
+    valid(data.edition!=='scan'||(!price||chapters.length>=10)&&data.format!=='writing','Для платного скана нужно минимум 10 страниц. Скан публикуется целиком.')
+    valid(data.edition==='scan'||!price||chapters.length>=2,'Для продажи нужны минимум две главы')
     valid(enabled(ctx,'submissions'),'Приём рукописей приостановлен')
     valid(!price||can('book.sell'),'Дождитесь допуска к продажам. Черновик можно сохранить.')
     valid(p.rights,'Подтвердите права на публикацию')
@@ -184,14 +193,24 @@ export function makeAPI(db,{demo=false}={}){
   if(action==='draft'){
    check(b.owner===uid&&author||can('review.read')&&b.state==='pending'&&b.reviewer===uid&&b.owner!==uid)
    if(!author)audit('Просмотр версии '+b.version+' рукописи №'+id,'review')
-   return {schedule:one('SELECT * FROM serials WHERE book=?',id)||null,data:json(b.draft),previous:b.live?json(b.live):null,version:b.version,state:b.state,note:b.note}
+   return {ai:!author?one('SELECT model,state,findings FROM ai_reviews WHERE book=? AND version=?',id,b.version):undefined,schedule:one('SELECT * FROM serials WHERE book=?',id)||null,data:json(b.draft),previous:b.live?json(b.live):null,version:b.version,state:b.state,note:b.note}
+  }
+  if(action==='airetry'){
+   requireRight('review.decide')
+   check(b.reviewer===uid&&b.owner!==uid&&b.state==='pending'&&b.version===p.version)
+   run("DELETE FROM ai_reviews WHERE book=? AND version=? AND state='error'",id,b.version)
+   return {}
   }
   if(action==='review'){
    requireRight('review.decide')
    check(b.reviewer===uid&&b.owner!==uid&&b.state==='pending'&&b.version===p.version,'Заявка изменилась')
-   const note=str(p.note,800)
-   valid(p.approve||note,'Напишите, что нужно исправить')
-   if(p.approve){
+   const ai=p.mode==='ai'?one("SELECT state FROM ai_reviews WHERE book=? AND version=?",id,b.version):null
+   if(p.mode==='ai')check(ai?.state==='allow'||ai?.state==='flag','Дождитесь завершения ИИ-проверки',409)
+   const approve=ai?ai.state==='allow':p.approve===true
+   const note=ai&&!approve?'Рекомендована ручная проверка содержания. Обратитесь к модератору для уточнения замечаний.':str(p.note,800)
+   if(ai)audit('Применена рекомендация ИИ для книги №'+id+' v'+b.version,'review')
+   valid(approve||note,'Напишите, что нужно исправить')
+   if(approve){
     check(!b.blocked&&(!json(b.draft).price||effective(one('SELECT * FROM users WHERE id=?',b.owner))==='seller'),'Продажи автора ограничены')
     const edition=json(b.draft)
     if(edition.volume){
@@ -206,7 +225,7 @@ export function makeAPI(db,{demo=false}={}){
     run('INSERT INTO versions(book,content) VALUES(?,?)',id,b.draft)
     run("UPDATE books SET live=draft,state='published',version=version+1,note='' WHERE id=?",id)
    }else run("UPDATE books SET state='changes',note=?,version=version+1 WHERE id=?",note,id)
-   audit((p.approve?'Опубликована книга №':'Нужны правки №')+id+' v'+b.version,'review');return {}
+   audit((approve?'Опубликована книга №':'Нужны правки №')+id+' v'+b.version,'review');return {}
   }
   if(action==='visibility'||action==='feature'){
    requireRight('display.edit')
@@ -223,27 +242,20 @@ export function makeAPI(db,{demo=false}={}){
    check(enabled(ctx,'sales'),'Продажи временно приостановлены')
    if(owns(uid,id))return {owned:true}
    check(visible(b)&&p.price===data.price&&p.title===data.title,'Условия изменились. Обновите карточку.',409)
-   const schedule=one('SELECT state,next_due,finish_due,revision FROM serials WHERE book=?',id)
-   const serial=schedule?.state==='writing'?schedule:null
-   check(!schedule||serial||schedule.state==='complete','Продажи этой книги приостановлены',409)
-   const terms=quote(ctx,b,p.code)
-   const {list,amount,royalty,discount,promotion,source}=terms
+   const terms=saleTerms(ctx,b,p.code)
+   const {list,amount,discount,promotion,serial}=terms
    if(action==='quote')return {list,amount,discount,promotion,code:terms.code,serial}
    check((!promotion&&p.amount===undefined||p.amount===amount)&&(p.promotion??null)===promotion,
     'Скидка или цена изменилась. Проверьте сумму ещё раз.',409)
    check((p.serial?.revision??null)===(serial?.revision??null),'График изменился. Откройте окно покупки заново.',409)
-   const order=run("INSERT INTO orders(user,book,title,amount,royalty,state,list_amount,discount,promotion,funding,serial_terms) VALUES(?,?,?,?,?,'paid',?,?,?,?,?)",
-    uid,id,data.title,amount,royalty,list,discount,promotion,source,serial?JSON.stringify(serial):null).lastInsertRowid
-   if(data.series&&data.volume)run('UPDATE orders SET series_key=?,volume=? WHERE id=?',JSON.stringify([b.owner,data.series.trim().toLowerCase()]),data.volume,order)
-   run("INSERT INTO ledger(owner,amount,kind,ref) VALUES(?,?,'sale',?)",b.owner,royalty,order)
-   audit('Тестовая покупка №'+order);return {order}
+   return {order:createSale(ctx,b,terms)}
   }
   if(['bookmark','progress','pin'].includes(action)){
    run('INSERT OR IGNORE INTO shelf(user,book) VALUES(?,?)',uid,id)
    if(action==='bookmark')run('UPDATE shelf SET saved=1-saved,updated=CURRENT_TIMESTAMP WHERE user=? AND book=?',uid,id)
    else{
     const c=p.chapter
-    check(Number.isInteger(c)&&((c===-1&&action==='pin')||data.chapters[c])&&(!data.price||c<=0||owns(uid,id)||b.owner===uid||passUntil(uid,id)>Date.now()))
+    check(Number.isInteger(c)&&((c===-1&&action==='pin')||data.chapters[c])&&(!data.price||c<(data.edition==='scan'?previewCount(data):1)||owns(uid,id)||b.owner===uid||passUntil(uid,id)>Date.now()))
     if(action==='pin')run('UPDATE shelf SET pin=? WHERE user=? AND book=?',c,uid,id)
     else run('UPDATE shelf SET chapter=?,position=?,updated=CURRENT_TIMESTAMP WHERE user=? AND book=?',c,Math.max(0,Math.min(1,Number(p.position)||0)),uid,id)
    }

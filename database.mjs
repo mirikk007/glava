@@ -1,3 +1,5 @@
+import {migrateCheckout} from './checkout.mjs'
+import {migrateEditions} from './editions.mjs'
 import {migrateFund} from './pass-fund.mjs'
 import {migratePass} from './passes.mjs'
 import {migratePrint} from './print.mjs'
@@ -66,5 +68,7 @@ export function openDatabase(path){
  migratePrint({db,one,tx})
  migratePass({db,one,tx})
  migrateFund({db,one,tx})
+ migrateEditions({db,one,tx})
+ migrateCheckout({db,one,tx})
  return {db,run,one,all,tx}
 }

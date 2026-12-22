@@ -29,7 +29,7 @@ export async function leaveEditor(){
 addEventListener('beforeunload',e=>{
  if(!locked&&(draft?.dirty||saving)){e.preventDefault();e.returnValue=true}
 })
-const chapter=c=>`<div class="chapteredit" data-key="${esc(c.key)}"><div class="between"><b>Глава</b><div class="row">${btn('up','↑','round','','','Выше')+btn('down','↓','round','','','Ниже')+btn('deletechapter','','round','Trash2','','Удалить главу')}</div></div><input aria-label="Заголовок главы" maxlength="160" placeholder="Заголовок главы" value="${esc(c.title)}"><textarea aria-label="Текст главы" maxlength="300000" placeholder="Напишите или вставьте текст главы…">${esc(c.text)}</textarea></div>`
+const chapter=c=>`<div class="chapteredit" data-key="${esc(c.key)}"><div class="between"><b>Глава</b><div class="row">${btn('up','↑','round','','','Выше')+btn('down','↓','round','','','Ниже')+btn('deletechapter','','round','Trash2','','Удалить главу')}</div></div><input aria-label="Заголовок главы" maxlength="160" placeholder="Заголовок главы" value="${esc(c.title)}"><textarea aria-label="Текст главы" maxlength="300000" placeholder="Напишите или вставьте текст главы…">${esc(c.text)}</textarea>${c.scan?'<img class="scanpage" alt="Страница скана" src="'+esc(c.scan)+'">':''}</div>`
 export async function edit(id){
  if(S.me.role!=='author')return studio()
  const r=id?await api('draft',{id}):{data:{genre:genres[0],price:0,age:'16+',chapters:[{title:'Глава 1'}]}}
@@ -49,7 +49,9 @@ export async function edit(id){
  <label>Название<input name="title" maxlength="150" value="${esc(b.title)}" placeholder="Как называется книга?"></label>
  <div class="pair"><label>Жанр<select name="genre">${genres.map(g=>option(g,b.genre)).join('')}</select></label><label>Название серии<input name="series" maxlength="100" value="${esc(b.series)}" placeholder="Необязательно"></label><label>Номер тома<input type="number" name="volume" min="1" max="9999" value="${esc(b.volume||'')}"></label></div>
  <label>Аннотация<textarea name="description" maxlength="3000">${esc(b.description)}</textarea></label></div>
- <div class="panel stack"><div class="between"><h3>Текст книги</h3><label class="secondary upload">${icon('Upload',16)} DOCX / TXT<input id="txt" type="file" accept=".txt,.docx"></label></div><small>Первая глава доступна всем. Для платной книги добавьте хотя бы одну закрытую главу. Подписчики получат уведомления о новых главах после одобрения. Импорт добавляет простой текст в конец книги. В DOCX разделите главы стилем «Заголовок 1».</small>
+ <div class="panel stack"><div class="between"><h3>Файл книги</h3><label class="secondary upload">${icon('Upload',16)} DOCX / TXT<input id="txt" type="file" accept=".txt,.docx"></label></div><label>Формат издания<select name="edition">${option('text',b.edition||'text','Текст для онлайн-чтения')}${option('scan',b.edition,'Скан страниц')}</select></label>
+ <label class="secondary upload">Загрузить страницы JPG / PNG<input id="scanfiles" type="file" accept="image/jpeg,image/png" multiple></label>
+ <small>Для платных книг доступно до 10% содержания. Для скана добавьте страницы в нужном порядке, минимум 10 для продажи. Подписчики получат уведомления о новых главах после одобрения. Импорт добавляет простой текст в конец книги. В DOCX разделите главы стилем «Заголовок 1».</small>
  <div id="chapters">${b.chapters.map(chapter).join('')}</div>${btn('addchapter','Добавить главу','secondary','Plus')}</div>
  ${locked?'':`<label class="row"><input type="checkbox" name="rights"> Подтверждаю права на текст и обложку. Книга готова к публикации.</label>
  <div class="row">${btn('save','Сохранить черновик','secondary','Save')+btn('submitbook','На модерацию','primary','Send')}</div>`}</div></div></fieldset></form>`
@@ -57,7 +59,7 @@ export async function edit(id){
 const estimate=p=>Number(p)>0?'Вам 70% · '+money(Number(p)*70)+' с продажи':'Бесплатная книга'
 function collect(){
  const form=$('#editor'),data=Object.fromEntries(new FormData(form))
- return {...data,nextDue:new Date(data.nextDue).getTime()||0,finishDue:draft.schedule?.finish_due||new Date(data.finishDue).getTime()||0,cover:draft.data.cover,chapters:[...form.querySelectorAll('.chapteredit')].map(el=>({key:el.dataset.key,title:el.querySelector('input').value,text:el.querySelector('textarea').value}))}
+ return {...data,nextDue:new Date(data.nextDue).getTime()||0,finishDue:draft.schedule?.finish_due||new Date(data.finishDue).getTime()||0,cover:draft.data.cover,chapters:[...form.querySelectorAll('.chapteredit')].map(el=>({key:el.dataset.key,title:el.querySelector('input').value,text:el.querySelector('textarea').value,scan:el.querySelector('.scanpage')?.getAttribute('src')}))}
 }
 async function persist(submit=false,manual=false){
  clearTimeout(timer)
@@ -104,6 +106,27 @@ document.addEventListener('change',async e=>{
    c.getContext('2d').drawImage(im,(600-im.width*scale)/2,(900-im.height*scale)/2,im.width*scale,im.height*scale)
    im.close();draft.data.cover=c.toDataURL('image/jpeg',.85)
    $('#artwork').innerHTML=cover(draft.data)
+  }else if(e.target.id==='scanfiles'){
+   const files=Array.from(e.target.files).sort((a,b)=>a.name.localeCompare(b.name,'ru',{numeric:true}))
+   const items=[]
+   for(const item of files){
+    if(item.size>8388608||!['image/png','image/jpeg'].includes(item.type))throw Error('Нужны страницы JPG или PNG до 8 МБ каждая')
+    const im=await createImageBitmap(item),c=document.createElement('canvas')
+    const scale=Math.min(1,1500/Math.max(im.width,im.height))
+    c.width=Math.max(1,Math.round(im.width*scale));c.height=Math.max(1,Math.round(im.height*scale))
+    const ctx=c.getContext('2d',{alpha:false})
+    ctx.fillStyle='white';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(im,0,0,c.width,c.height)
+    im.close()
+    items.push({title:item.name.replace(/\.[^.]+$/,''),scan:c.toDataURL('image/jpeg',.8)})
+   }
+   const area=$('#chapters')
+   if(area.children.length===1&&!$('.chapteredit textarea').value&&!area.querySelector('.scanpage'))area.innerHTML=''
+   if(area.children.length+items.length>100)throw Error('В книге может быть до 100 страниц')
+   const size=[...area.querySelectorAll('.scanpage')].reduce((sum,im)=>sum+im.getAttribute('src').length,0)+items.reduce((sum,page)=>sum+page.scan.length,0)
+   if(size>5200000||items.some(page=>page.scan.length>=950000))throw Error('Сканы слишком большие. Уменьшите размер изображений.')
+   area.insertAdjacentHTML('beforeend',items.map(chapter).join(''))
+   $('#editor [name=edition]').value='scan'
+   e.target.value=''
   }else if(e.target.id==='txt'){
    let chapters
    if(/\.docx$/i.test(file.name)){

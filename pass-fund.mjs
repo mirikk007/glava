@@ -25,7 +25,7 @@ function pulse(ctx){
  if(!b?.live||!visible(b)||owns(uid,id)||b.owner===uid)return {}
  const data=JSON.parse(b.live),chapter=data.chapters.find(c=>c.key===p.chapter)
  if(!data.price||!chapter)return {}
- valid(Number.isInteger(p.page)&&p.page>=0&&p.page<Math.ceil(chapter.text.length/1800),'Страница недоступна')
+ valid(Number.isInteger(p.page)&&p.page>=0&&p.page<(chapter.scan?1:Math.ceil(chapter.text.length/1800)),'Страница недоступна')
  const title=one(`SELECT t.id FROM pass_titles t JOIN passes s ON s.id=t.pass JOIN pass_payments pay ON pay.pass=s.id
  WHERE s.user=? AND t.book=? AND s.state='active' AND s.started<=? AND s.ends>? AND pay.refund_at IS NULL AND pay.closed IS NULL
  ORDER BY s.ends,s.id LIMIT 1`,uid,id,now,now)

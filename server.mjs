@@ -1,3 +1,4 @@
+import {reviewNext} from './ai-review.mjs'
 import {checkDeadlines} from './serials.mjs'
 import { createServer } from 'node:http'
 import { readFileSync,existsSync,mkdirSync,writeFileSync } from 'node:fs'
@@ -15,6 +16,17 @@ const data=new URL('./data/',import.meta.url)
 if(!demo)mkdirSync(data,{recursive:true})
 const db=openDatabase(demo?':memory:':process.env.GLAVA_DB||fileURLToPath(new URL('store.sqlite',data)))
 const api=makeAPI(db,{demo})
+const reviewModel=process.env.GLAVA_REVIEW_MODEL
+if(!demo&&reviewModel&&process.env.OLLAMA_NO_CLOUD==='1'&&/^[\w./:-]{1,120}$/.test(reviewModel)&&!/cloud/i.test(reviewModel)){
+ let checking=false
+ setInterval(async()=>{
+  if(checking)return
+  checking=true
+  try{await reviewNext(db,reviewModel)}
+  catch{console.error('Не удалось сохранить результат ИИ-проверки')}
+  finally{checking=false}
+ },5000).unref()
+}
 function scanDeadlines(){
  try{db.tx(()=>checkDeadlines(db))}
  catch(error){console.error('Ошибка проверки сроков',error.message)}
@@ -32,6 +44,7 @@ createServer(async(req,res)=>{
  res.setHeader('X-Content-Type-Options','nosniff')
  res.setHeader('Content-Security-Policy',"default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
  res.setHeader('Cache-Control','no-store')
+ res.setHeader('Referrer-Policy','no-referrer')
  res.setHeader('Content-Type','application/json; charset=utf-8')
  try{
   if(!hosts.includes(req.headers.host))return send(403,{error:'Только локальный доступ'})
@@ -39,7 +52,10 @@ createServer(async(req,res)=>{
    if(req.headers.origin!=='http://'+req.headers.host||req.headers['content-type']!=='application/json')return send(403,{error:'Доступ запрещён'})
    let bytes=0,chunks=[]
    for await(const part of req){bytes+=part.length;if(bytes>6000000)return send(413,{error:'Размер книги превышает 6 МБ'});chunks.push(part)}
-   const body=JSON.parse(Buffer.concat(chunks).toString())
+    let body
+   try{body=JSON.parse(Buffer.concat(chunks).toString())}
+   catch{return send(400,{error:'Некорректный запрос'})}
+   if(!body||typeof body!=='object'||Array.isArray(body))return send(400,{error:'Некорректный запрос'})
    const token=req.headers.cookie?.split('; ').find(s=>s.startsWith(sessionName+'='))?.split('=')[1]||''
    const action=req.url.slice(5)
    const limited=['login','activate','enroll','register'].includes(action)
@@ -58,7 +74,7 @@ createServer(async(req,res)=>{
   if(file.endsWith('.webp'))res.setHeader('Cache-Control','public,max-age=3600')
   res.end(readFileSync(root+file))
  }catch(e){
-  if(!e.status)console.error(e.message)
+  if(!e.status)console.error('Ошибка обработки запроса')
   send(e.status||500,{error:e.status?e.message:'Не удалось завершить запрос'})
  }
 }).listen(port,'127.0.0.1',()=>console.log('Глава — http://127.0.0.1:'+port))

@@ -73,9 +73,14 @@ function cases(){
  c.state==='closed'?pill('Закрыто','paid'):pill('Открыто · '+(c.assignee===S.me.id?'у меня':c.assignee?'занято':'новое'),c.due<Date.now()?'changes':'pending'),
  c.prior===S.me.id?'Нужен другой специалист':c.assignee===S.me.id?op('opencase','Открыть',c.id):!c.assignee?op('takecase','Взять в работу',c.id):'—']))
 }
-function reconcile(){
+async function reconcile(){
+ const checkoutRows=await api('checkoutreconcile')
  const group=rows=>table(['№','Дата','Ожидается','В журнале','Результат'],rows.map(o=>[o.id,date(o.created),money(o.expected),money(o.actual),o.expected===o.actual?pill('Совпадает','paid'):pill('Расхождение','changes')]))
- return (can('reconcile.export')?op('export','Скачать CSV','','secondary','FileText'):'')+'<p class="muted">Внутренняя сверка начислений и выплат в тестовом журнале. Выписка банка не подключена.</p><h3>Начисления по заказам</h3>'+group(S.reconciliation)+'<h3>Выплаты авторам</h3>'+group(S.reconciledPayouts)
+ return (can('reconcile.export')?op('export','Скачать CSV','','secondary','FileText'):'')+'<p class="muted">Внутренняя сверка начислений и выплат в тестовом журнале. Выписка банка не подключена.</p><h3>Начисления по заказам</h3>'+group(S.reconciliation)+'<h3>Выплаты авторам</h3>'+group(S.reconciledPayouts)+
+  '<h3>Оформления корзины</h3><p class="muted">Последние 100 тестовых оплат корзины.</p>'+
+  table(['Оформление','Оплачено','По заказам','Возвращено','Книг','Расхождение'],checkoutRows.map(r=>[
+   '№'+r.id,money(r.total),money(r.gross),money(r.refunded),r.actual_count+' из '+r.expected_count,
+   r.actual_count===r.expected_count&&r.gross===r.total?'—':money(r.total-r.gross)+(r.actual_count!==r.expected_count?' · Состав отличается':'')]))
 }
 function moneyArea(){
  const control=can('payment.approve')

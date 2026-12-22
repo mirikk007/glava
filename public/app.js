@@ -1,3 +1,4 @@
+import {setLanguage,t,languageMenu} from './locale.js'
 import {submitPass} from './passes.js'
 import {printDialog,submitPrint} from './printing.js'
 import {demandDialog,observeDemand,submitDemand} from './demand.js'
@@ -5,7 +6,7 @@ import {serialDialog,submitSerial} from './serials.js'
 import {promotionDialog,submitPromotion} from './promotions.js'
 import {socialAction,socialSubmit,focusTarget,poll} from './community.js'
 import {$,S,esc,api,refresh,btn,dialog,toast,go,current,redirect,staff,getBook,shelf,empty,error} from './ui.js'
-import {header,footer,home,hero,detail,writer,catalog,checkout,applyCode,buyAtQuote} from './store.js'
+import {header,footer,home,syncBrowse,queueSlide,detail,writer,catalog,cartPage,checkoutPage,checkout,applyCode,buyAtQuote} from './store.js'
 import {auth,accountMenu,account,library,read,readerAction,stopReading} from './reader.js'
 import {studio,edit,editAction,leaveEditor} from './studio.js'
 import {adminArea,filterRows} from './desk.js'
@@ -18,7 +19,7 @@ if(!sessionStorage.getItem(firstSourceKey)){
  sessionStorage.setItem(firstSourceKey,(query.get('utm_source')||'direct').slice(0,64))
 }
 let demandObserver
-let destination='',revision=0,pendingAction
+let destination='',revision=0,pendingAction,renderedLocation
 async function render(keep=false){
  const top=scrollY,seq=++revision
  stopReading();$('#modal').close()
@@ -32,11 +33,27 @@ async function render(keep=false){
   await refresh()
   if(seq!==revision)return
   let [path,arg,n]=current()
-  const guarded=['library','studio','edit','account','admin'].includes(path)&&!S.me
-  const pages={home,catalog,book:()=>detail(arg),writer:()=>writer(arg),read:()=>read(Number(arg),Number(n)),library:()=>library(arg),account:()=>account(arg),studio:()=>studio(arg),edit:()=>edit(Number(arg)||0),admin:()=>adminArea(arg)}
+  const guarded=['library','studio','edit','account','admin','cart','checkout'].includes(path)&&!S.me
+  const pages={home,catalog,cart:cartPage,checkout:()=>checkoutPage(Number(arg)),book:()=>detail(arg),writer:()=>writer(arg),read:()=>read(Number(arg),Number(n)),library:()=>library(arg),account:()=>account(arg),studio:()=>studio(arg),edit:()=>edit(Number(arg)||0),admin:()=>adminArea(arg)}
   const content=guarded?empty('Войдите, чтобы продолжить')+btn('auth','Войти','primary'):await (Object.hasOwn(pages,path)?pages[path]():home())
   if(seq!==revision)return
-  $('#page').innerHTML=(path==='read'?'':header())+'<main class="wrap">'+content+'</main>'+(path==='read'?'':footer())
+  const discovery=!path||path==='home'||path==='catalog'
+  if(discovery){
+   const updated=location.hash!==renderedLocation&&renderedLocation!==undefined
+   if(!$('.discovery-content')){
+    $('#page').innerHTML=header()+'<main class="wrap"><nav class="browse" aria-label="'+t('Разделы каталога')+'"></nav><div class="discovery-content"></div></main>'+footer()
+   }else{
+    $('#page > header').outerHTML=header()
+    $('#page > footer').outerHTML=footer()
+   }
+   syncBrowse($('.browse'))
+   const panel=$('.discovery-content')
+   panel.innerHTML=updated?'<div class="section-arrive">'+content+'</div>':content
+  }else{
+   $('#page').innerHTML=(path==='read'?'':header())+'<main class="wrap">'+content+'</main>'+(path==='read'?'':footer())
+  }
+  renderedLocation=location.hash
+  queueSlide()
   demandObserver?.disconnect()
   demandObserver=observeDemand()
   filterRows()
@@ -50,6 +67,7 @@ async function render(keep=false){
    pendingAction=null
    if(act==='social')await socialAction(pendingValue,render)
    if(act==='demand')demandDialog(id)
+   if(act==='cartadd')await update('cartadd',{id},'Книга добавлена в корзину')
    if(act==='buy'&&getBook(id)&&!getBook(id).owned)await checkout(id,chapter)
    if(act==='bookmark'&&!shelf(id)?.saved)await update('bookmark',{id},'Добавлено на полку')
   }
@@ -80,7 +98,15 @@ async function click(el){
  const act=el.dataset.act,v=el.dataset.val||'',id=Number(v.split(':')[0]),[type,key]=v.split(':')
  switch(act){
   case 'close':return $('#modal').close()
-  case 'slide':$('.hero').outerHTML=hero(+v);return
+  case 'language':{
+   const menu=$('#language-picker')
+   menu.open=false
+   if(setLanguage(v)){
+    if(current()[0]==='edit')menu.outerHTML=languageMenu()
+    else await render(true)
+   }
+   return $('#language-picker summary')?.focus({preventScroll:true})
+  }
   case 'refresh':return render(true)
   case 'auth':return login(['library','studio','edit','account','admin'].includes(current()[0])?location.hash.slice(1):'')
   case 'authmode':return auth(v,destination)
@@ -96,6 +122,18 @@ async function click(el){
    if(!S.me)return login(location.hash.slice(1))
    return update('pin',{id,chapter:+key},+key<0?'Закладка удалена':'Глава отмечена')
   case 'theme':case 'font':case 'toc':return readerAction(act,v)
+  case 'sharebook':{
+   const url=new URL(location.pathname,location.origin)
+   url.hash='book/'+id
+   try{await navigator.clipboard.writeText(url.href);toast('Ссылка на книгу скопирована')}
+   catch{dialog('Поделиться книгой',`<input aria-label="Ссылка на книгу" readonly value="${esc(url.href)}">`)}
+   return
+  }
+  case 'cartadd':
+   if(!S.me)return login(location.hash.slice(1),'login',{act,id})
+   return update(act,{id},'Книга добавлена в корзину')
+  case 'cartremove':return update(act,{id},'Книга удалена из корзины')
+  case 'cartcancel':return update(act,{id},'Оформление отменено')
   case 'buy':
    if(!S.me)return login(location.hash.slice(1)||'home','login',{act,id,chapter:Number(key)||0})
    return checkout(id,Number(key)||0)
@@ -120,6 +158,8 @@ async function click(el){
  }
 }
 document.addEventListener('click',async e=>{
+ const languages=$('#language-picker')
+ if(languages?.open&&!languages.contains(e.target))languages.open=false
  if(e.target===$('#modal')&&!e.target.matches(':hover'))$('#modal').close()
  const a=e.target.closest('a')
  if(a){
@@ -138,6 +178,17 @@ document.addEventListener('submit',async e=>{
  if(submit)submit.disabled=true
  try{
   if(f.id==='serialform'){if(await submitSerial(f,data,submit?.value))await render(true);return}
+  if(f.id==='cartform'){
+   const items=new FormData(f).getAll('book').map(Number)
+   const order=await api('cartquote',{items})
+   return change('checkout/'+order.id)
+  }
+  if(f.id==='cartpay'){
+   if(data.accept!=='on')return
+   await api('cartpay',{id:Number(f.dataset.id),total:Number(f.dataset.total),test:true})
+   toast('Книги добавлены на вашу полку')
+   return render(true)
+  }
   if(f.id==='promoquote')return await applyCode(f,data.code)
   if(f.id==='promotionform'){await submitPromotion(f,data);return render(true)}
   if(f.id==='socialform')return await socialSubmit(f,render)
@@ -166,8 +217,16 @@ document.addEventListener('submit',async e=>{
   if(f.id==='message')await update(f.dataset.action,{...data,id:+f.dataset.id},'Отправлено')
  }catch(err){error(err)}finally{if(submit)submit.disabled=false}
 })
-document.addEventListener('change',e=>{if(e.target.closest('#filters'))$('#filters').requestSubmit()})
+document.addEventListener('change',e=>{
+ if(e.target.closest('#filters'))$('#filters').requestSubmit()
+})
 document.addEventListener('keydown',e=>{
+ const languages=$('#language-picker')
+ if(e.key==='Escape'&&languages?.open){
+  languages.open=false
+  languages.querySelector('summary').focus()
+  return
+ }
  if(e.target.id==='desksearch')return
  if(e.key==='/'&&!$('#modal').open&&!e.target.matches('input,textarea,select')&&$('#search input')){e.preventDefault();$('#search input').focus()}
 })

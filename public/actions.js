@@ -28,11 +28,16 @@ async function resolveCase(id){
  ask('Материалы дела','decidecase',id,intro+pick('verdict','Решение',options)+(license?field('territory','Территория при одобрении','maxlength="100" value="РФ"')+dateField('until','Срок допуска при одобрении'):'')+reason('Обоснование для заявителя')+operation('releasecase','Вернуть в очередь',id,'text'),'Завершить рассмотрение',true)
 }
 async function review(id){
- const {data:b,version,previous}=await api('draft',{id})
+ const {data:b,version,previous,ai}=await api('draft',{id})
  const author=S.queue.find(x=>x.id===id).author
- const sections=b.chapters.map((c,i)=>`<details ${!i?'open':''}><summary>${esc(c.title)} · ${!i||!b.price?'открытая':'платная'} ${previous&&previous.chapters[i]?.text!==c.text?' · Изменена':''}</summary><p class="summary">${esc(c.text)}</p></details>`).join('')
+ const sections=b.chapters.map((c,i)=>`<details ${!i?'open':''}><summary>${esc(c.title)} · ${b.edition==='scan'?'скан':'текст'} ${previous&&previous.chapters[i]?.text!==c.text?' · Изменена':''}</summary>${c.scan?'<img class="scanpage" alt="Страница рукописи" src="'+esc(c.scan)+'">':'<p class="summary">'+esc(c.text)+'</p>'}</details>`).join('')
  dialog('Проверка рукописи',`<div class="checkout">${cover({...b,author})}<div><h3>${esc(b.title)}</h3>${esc(author)}<p>${esc(b.age)} · ${esc(b.genre)} · ${money(b.price*100)} · v${version}</p></div></div><p>${esc(b.description)}</p>
  ${previous?'<details><summary>Сравнить с опубликованной редакцией</summary><h3>'+safe(previous.title)+'</h3><p>'+safe(previous.description)+'</p>'+previous.chapters.map(c=>'<details><summary>'+safe(c.title)+'</summary><p class="summary">'+safe(c.text)+'</p></details>').join('')+'</details>':''}
+ <section class="stack"><h3>Проверка содержания ИИ</h3>
+ ${!ai?'<p>Отчёт ещё не готов. Доступно ручное решение.</p>':ai.state==='error'?'<p>Проверка не завершилась.</p>'+operation('airetry','Повторить проверку',id+':'+version):`
+ <p>${esc(ai.model)} · ${ai.state==='allow'?'Риск не обнаружен':'Требуется доработка по рекомендации ИИ'}</p>
+ <details><summary>Отчёт по содержанию</summary>${JSON.parse(ai.findings).map(x=>'<p><b>Раздел '+x.chapter+' · часть '+x.part+(x.risk?' · риск':'')+'</b><br>'+esc(x.summary)+'</p>').join('')}</details>
+ ${operation('aidecide',ai.state==='allow'?'Применить ИИ: опубликовать':'Применить ИИ: вернуть на доработку',id+':'+version)}`}</section>
  ${sections}<label>Пункт правил, глава и замечания при возврате<textarea id="note" maxlength="800"></textarea></label>
  <div class="row">${operation('approve','Опубликовать',id+':'+version,'primary')+operation('changes','Вернуть на доработку',id+':'+version)}</div>`,true)
 }
@@ -88,6 +93,10 @@ export async function deskAction(value,render){
  case 'license':return ask('Допуск к продажам',kind,0,reason('Укажите основание прав на книги, обложки, территорию и срок')+'<small>Без паспортных и банковских данных. В локальной версии используются только тестовые сведения.</small>','Подать заявку')
  case 'report':return ask('Сообщить о проблеме',kind,id,pick('kind','Вид претензии',[['content','Содержание или маркировка'],['rights','Нарушение авторских прав']])+reason('Опишите проблему и приведите доказательства'),'Отправить')
  case 'claimreview':case 'passreview':return execute(kind,{version:S.queue.find(x=>x.id===id).version})
+ case 'airetry':return execute('airetry',{version:+extra})
+ case 'aidecide':
+  if(confirm('Применить рекомендацию ИИ к этой редакции?'))return execute('review',{mode:'ai',version:+extra})
+  return
  case 'review':return review(id)
  case 'approve':case 'changes':return execute('review',{approve:kind==='approve',version:+extra,note:$('#note').value})
  case 'opencase':return resolveCase(id)
