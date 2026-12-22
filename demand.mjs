@@ -26,7 +26,7 @@ export function migrateDemand({db,one,tx}){
 }
 
 export function demandState(ctx,result){
- const offers=ctx.all('SELECT id,book,kind,price,terms,revision FROM demand_offers WHERE active=1')
+ const offers=ctx.all('SELECT id,book,kind,price,terms,revision,days FROM demand_offers WHERE active=1')
  const byBook=Map.groupBy(offers,o=>o.book)
  const requested=new Set(ctx.all('SELECT offer FROM demand_requests WHERE user=?',ctx.uid).map(r=>r.offer))
  for(const book of result.books){
@@ -56,11 +56,13 @@ export function demand(ctx){
   valid(['print','pass'].includes(kind)&&Number.isSafeInteger(price)&&price>=100&&price<=100000000&&terms&&typeof active==='boolean','Укажите формат, условия и цену от 1 ₽')
   const b=book(id)
   check(b?.live&&(!active||visible(b)),'Для публикации предложения нужна книга на витрине')
+  const days=p.days??30
+  valid(kind!=='pass'||Number.isInteger(days)&&days>=1&&days<=365,'Укажите срок от 1 до 365 дней')
   const old=one('SELECT revision FROM demand_offers WHERE book=? AND kind=?',id,kind)
   check((old?.revision??0)===revision,'Предложение уже изменилось. Обновите страницу.',409)
-  run(`INSERT INTO demand_offers(book,kind,price,terms,active) VALUES(?,?,?,?,?)
+  run(`INSERT INTO demand_offers(book,kind,price,terms,active,days) VALUES(?,?,?,?,?,?)
    ON CONFLICT(book,kind) DO UPDATE SET price=excluded.price,terms=excluded.terms,
-    active=excluded.active,revision=demand_offers.revision+1`,id,kind,price,terms,+active)
+    days=excluded.days,active=excluded.active,revision=demand_offers.revision+1`,id,kind,price,terms,+active,kind==='pass'?days:30)
   audit('Обновлено предложение '+kind+' для книги №'+id,'product')
   return {}
  }

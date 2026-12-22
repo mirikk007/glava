@@ -5,7 +5,7 @@ const countUnread=(ctx)=>ctx.one('SELECT count(*) n FROM notifications WHERE use
 const canRead=(ctx,b,key)=>{
  if(!key)return true
  const data=parse(b.live),index=data.chapters.findIndex(c=>c.key===key)
- return index>=0&&(!index||!data.price||b.owner===ctx.uid||ctx.owns(ctx.uid,b.id))
+ return index>=0&&(!index||!data.price||b.owner===ctx.uid||ctx.owns(ctx.uid,b.id)||ctx.passUntil(ctx.uid,b.id)>Date.now())
 }
 function notify(ctx,user,kind,event,body,book,chapter=null,post=null){
  if(user===ctx.uid)return

@@ -1,3 +1,4 @@
+import {passAction,passExpiry} from './passes.mjs'
 import {printing} from './print.mjs'
 import {demand,demandState} from './demand.mjs'
 import {analytics,channelName} from './analytics.mjs'
@@ -27,6 +28,7 @@ export function makeAPI(db,{demo=false}={}){
  const book=id=>one('SELECT b.*,u.name author,u.blocked,u.verified,u.license_until FROM books b JOIN users u ON b.owner=u.id WHERE b.id=?',id)
  const visible=b=>!!b.live&&!b.hidden&&!b.restricted&&!b.blocked&&b.hold<=Date.now()&&(!json(b.live).price||b.verified&&(!b.license_until||b.license_until>Date.now()))
  const owns=(user,id)=>!!one("SELECT id FROM orders WHERE user=? AND book=? AND state!='refunded'",user,id)
+ const passUntil=(user,id)=>user?passExpiry(db,user,id):null
  const balance=id=>one('SELECT coalesce(sum(amount),0) amount FROM ledger WHERE owner=?',id).amount
  const available=id=>balance(id)-reserve(db,id)-one("SELECT coalesce(sum(amount),0) amount FROM payouts WHERE owner=? AND state IN ('request','prepared')",id).amount
  function api(action,p,token,cookie){
@@ -38,7 +40,7 @@ export function makeAPI(db,{demo=false}={}){
   const requireRight=right=>check(can(right))
   const audit=(event,category='general')=>run('INSERT INTO audit(actor,actor_role,event,category) VALUES(?,?,?,?)',uid||null,role,event,category)
   const id=Number(p.id)||0
-  const ctx={...db,u,uid,role,action,id,p,token,cookie,demo,book,visible,owns,can,requireRight,audit}
+  const ctx={...db,u,uid,role,action,id,p,token,cookie,demo,book,visible,owns,passUntil,can,requireRight,audit}
   const auth=authentication(ctx)
   if(auth){
    if(action==='register')run('INSERT INTO acquisition VALUES(?,?)',auth.id,channelName(p.channel)||'direct')
@@ -61,7 +63,7 @@ export function makeAPI(db,{demo=false}={}){
   if(action==='state'){
    const orders=uid?all('SELECT * FROM orders WHERE user=? ORDER BY id DESC',uid):[]
    const books=all('SELECT b.*,u.name author,u.bio,u.blocked,u.verified,u.license_until FROM books b JOIN users u ON b.owner=u.id WHERE b.live IS NOT NULL ORDER BY rank DESC,b.id DESC')
-   .filter(b=>visible(b)||owns(uid,b.id)).map(b=>({...publicBook(json(b.live)),id:b.id,author:b.author,bio:b.bio,owner:b.owner,hidden:!visible(b),rank:b.rank,owned:owns(uid,b.id),schedule:one('SELECT state,next_due,finish_due,revision FROM serials WHERE book=?',b.id)||null}))
+   .filter(b=>visible(b)||owns(uid,b.id)).map(b=>({...publicBook(json(b.live)),id:b.id,author:b.author,bio:b.bio,owner:b.owner,hidden:!visible(b),rank:b.rank,owned:owns(uid,b.id),passUntil:visible(b)?passUntil(uid,b.id):null,schedule:one('SELECT state,next_due,finish_due,revision FROM serials WHERE book=?',b.id)||null}))
    const result={me:u?publicUser(u):null,books,orders,
     shelf:uid?all('SELECT * FROM shelf WHERE user=? ORDER BY updated DESC',uid):[],
     tickets:uid?all('SELECT id,message,answer,status,history,created FROM tickets WHERE user=? ORDER BY id DESC',uid):[]}
@@ -77,13 +79,13 @@ export function makeAPI(db,{demo=false}={}){
   if(action==='read'){
    const b=book(id),i=Number(p.chapter)
    check(b?.live&&(visible(b)||owns(uid,id)),'Книга недоступна',404)
-   const data=json(b.live),full=!data.price||owns(uid,id)||uid===b.owner
+   const data=json(b.live),full=!data.price||owns(uid,id)||uid===b.owner||passUntil(uid,id)>Date.now()
    valid(Number.isInteger(i)&&data.chapters[i],'Глава не найдена')
    check(full||i===0,'Сначала купите книгу',402)
    return {...data.chapters[i],full}
   }
   check(u,'Войдите в аккаунт',401)
-  const handled=printing(ctx)??demand(ctx)??analytics(ctx)??serialAction(ctx)??promotionAction(ctx)??community(ctx)??manageAccess(ctx)??operations(ctx)
+  const handled=passAction(ctx)??printing(ctx)??demand(ctx)??analytics(ctx)??serialAction(ctx)??promotionAction(ctx)??community(ctx)??manageAccess(ctx)??operations(ctx)
   if(handled!==undefined)return handled
   if(['profile','ticket','refund','bookmark','pin','progress','become'].includes(action))requireRight('personal.use')
   if(action==='profile'){
@@ -240,7 +242,7 @@ export function makeAPI(db,{demo=false}={}){
    if(action==='bookmark')run('UPDATE shelf SET saved=1-saved,updated=CURRENT_TIMESTAMP WHERE user=? AND book=?',uid,id)
    else{
     const c=p.chapter
-    check(Number.isInteger(c)&&((c===-1&&action==='pin')||data.chapters[c])&&(!data.price||c<=0||owns(uid,id)||b.owner===uid))
+    check(Number.isInteger(c)&&((c===-1&&action==='pin')||data.chapters[c])&&(!data.price||c<=0||owns(uid,id)||b.owner===uid||passUntil(uid,id)>Date.now()))
     if(action==='pin')run('UPDATE shelf SET pin=? WHERE user=? AND book=?',c,uid,id)
     else run('UPDATE shelf SET chapter=?,position=?,updated=CURRENT_TIMESTAMP WHERE user=? AND book=?',c,Math.max(0,Math.min(1,Number(p.position)||0)),uid,id)
    }

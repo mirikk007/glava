@@ -23,7 +23,7 @@ const builtin=genres.slice()
 export const refresh=async()=>{const state=await api('state');for(const key in S)delete S[key];Object.assign(S,state);genres.splice(0,genres.length,...new Set([...builtin,...S.genres]))}
 export const getBook=id=>S.books.find(x=>x.id==id)
 export const shelf=id=>S.shelf.find(x=>x.book==id)
-export const full=b=>!b.price||b.owned||b.owner===S.me?.id
+export const full=b=>!b.price||b.owned||b.passUntil>Date.now()||b.owner===S.me?.id
 export const cover=b=>b.cover?`<img class="cover" src="${esc(b.cover)}" alt="${esc(b.title)}">`:`<div class="cover generated"><span>${esc(b.author||S.me?.name)}</span><strong>${esc(b.title)}</strong>${icon('Feather',38)}</div>`
 export const rating=b=>b.rating?`<span class="rating" title="Оценок: ${b.votes||0}">${icon('Star',16,true)} ${Number(b.rating).toFixed(1).replace('.',',')}</span>`:''
 export const saved=b=>shelf(b.id)?.saved
@@ -34,7 +34,7 @@ export const cards=books=>books.length?`<div class="cards">${books.map(b=>`<arti
 ${link('book/'+b.id,esc(b.title),'cardtitle')}
 ${link('writer/'+b.owner,esc(b.author),'muted byline')}
 ${serialLabel[b.schedule?.state]?'<small class="serial-label">'+serialLabel[b.schedule.state]+'</small>':''}
-<div class="cost">${rating(b)}<strong>${b.hidden?'Снята с продажи':b.owned?'Куплено':['late','stopped'].includes(b.schedule?.state)?'Продажи на паузе':b.price?b.price+' ₽':'Бесплатно'}</strong></div></article>`).join('')}</div>`:empty('Книг пока нет')
+<div class="cost">${rating(b)}<strong>${b.hidden?'Снята с продажи':b.owned?'Куплено':b.passUntil>Date.now()?'По абонементу':['late','stopped'].includes(b.schedule?.state)?'Продажи на паузе':b.price?b.price+' ₽':'Бесплатно'}</strong></div></article>`).join('')}</div>`:empty('Книг пока нет')
 export const table=(titles,rows)=>rows.length?`<div class="table"><table><thead><tr>${titles.map(t=>'<th>'+t+'</th>').join('')}</tr></thead><tbody>${rows.map(row=>'<tr>'+row.map((cell,i)=>`<td data-label="${titles[i]}">${cell}</td>`).join('')+'</tr>').join('')}</tbody></table></div>`:empty('Здесь пока нет записей')
 export const stats=items=>`<div class="stats">${items.map(([n,s,i])=>`<div><div class="row muted">${icon(i)} ${s}</div><strong>${n}</strong></div>`).join('')}</div>`
 export const tabs=(base,items,current)=>`<div class="tabs">${items.map(([k,v])=>link(base+'/'+k,v,current===k?'selected':'')).join('')}</div>`

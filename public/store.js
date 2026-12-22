@@ -78,8 +78,8 @@ export async function detail(id){
  <h1>${esc(b.title)}</h1><div class="row authorstrip">${link('writer/'+b.owner,esc(b.author),'text')}${subscribe(b)}</div>
  <p class="summary">${esc(b.description)}</p>
  ${serialDetails(b.schedule,b.owned)}
- <div class="row actions">${full(b)||staff()||salePaused(b)?'':btn('buy',(b.schedule?.state==='writing'?'Доступ за ':'Купить за ')+b.price+' ₽','primary','ShoppingBag',id)}${readLink(b)}${saveBtn(b)}</div>
- <p class="muted">${b.owned?'Уже в вашей библиотеке':!b.price?'Бесплатная книга':staff()?'Для покупки перейдите в аккаунт читателя.':'Первая глава доступна бесплатно'} · Чтение в браузере · ${b.chapters.length} гл.</p>
+ <div class="row actions">${!b.price||b.owned||b.owner===S.me?.id||staff()||salePaused(b)?'':btn('buy',(b.schedule?.state==='writing'?'Доступ за ':'Купить за ')+b.price+' ₽','primary','ShoppingBag',id)}${readLink(b)}${saveBtn(b)}</div>
+ <p class="muted">${b.owned?'Уже в вашей библиотеке':b.passUntil>Date.now()?'По абонементу до '+new Date(b.passUntil).toLocaleString('ru-RU'):!b.price?'Бесплатная книга':staff()?'Для покупки перейдите в аккаунт читателя.':'Первая глава доступна бесплатно'} · Чтение в браузере · ${b.chapters.length} гл.</p>
  ${S.me&&!staff()&&!b.hidden?btn('desk','Сообщить о проблеме','text','MessageSquare','report:'+id):''}
  ${!S.me?btn('desk','Сообщить о нарушении прав','text','MessageSquare','guestreport:'+id):''}
  ${demandCards(b)}

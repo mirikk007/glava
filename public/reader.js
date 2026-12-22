@@ -1,4 +1,5 @@
 import {salePaused,dateTime} from './serials.js'
+import {passPage} from './passes.js'
 import {printPage} from './printing.js'
 import {subscriptions,notifications,history,discussion} from './community.js'
 import {$,S,api,esc,icon,btn,link,cover,cards,empty,option,getBook,full,shelf,staff,initials,dialog,pageTitle,roles,table,tabs,badge,date,money,go,error} from './ui.js'
@@ -31,10 +32,10 @@ export async function account(tab='profile'){
  if(staff())return link("admin","Вернуться к управлению","primary")
  const help=`<form id="ticket" class="stack panel"><h3>Написать в поддержку</h3><label>Вопрос или жалоба<textarea required name="message" maxlength="1500" placeholder="Укажите книгу или номер заказа"></textarea></label><button class="primary">Отправить</button></form>${S.tickets.map(t=>`<div class="panel"><b>Обращение №${t.id}</b><p>${esc(t.message)}</p><div class="notice">${esc(t.answer)||'Ждёт ответа'}</div>${t.status==='closed'?btn('desk','Открыть повторно','text','','reopen:'+t.id):''}</div>`).join('')}`
  const cases=S.myCases.map(c=>`<div class="panel"><b>Дело №${c.id}</b><p>${esc(c.details)}</p><p>${esc(c.decision)||'На рассмотрении'}</p>${c.state==='closed'&&!c.previous&&!c.appealed&&(!c.post||(c.hidden_post?!c.own:c.own))?btn('desk','Обжаловать','text','','appeal:'+c.id):''}</div>`).join('')
- const sections=[['profile','Профиль'],['prints','Печатные заказы'],['following','Подписки'],['reviews','Мои оценки'],['notes','Уведомления'+(S.unread?' ('+S.unread+')':'')],['help','Поддержка'],['cases','Мои дела']]
+ const sections=[['profile','Профиль'],['passes','Абонементы'],['prints','Печатные заказы'],['following','Подписки'],['reviews','Мои оценки'],['notes','Уведомления'+(S.unread?' ('+S.unread+')':'')],['help','Поддержка'],['cases','Мои дела']]
  const title=sections.find(([key])=>key===tab)?.[1]||'Профиль'
  pageTitle(title)
- return `<section class="personal"><aside><div class="person"><div class="avatar">${initials(u.name)}</div><div><b>${esc(u.name)}</b><small>${roles[u.role]}</small></div></div>${tabs('account',sections,tab)}</aside><div class="narrow"><h1>${title}</h1>${tab==='prints'?await printPage():tab==='following'?subscriptions():tab==='reviews'?history():tab==='cases'?cases||empty('Обращений пока нет'):tab==='notes'?notifications():tab==='help'?help:`<form class="stack panel" id="profile"><div class="muted">${esc(u.email||'Демо-профиль')}</div>
+ return `<section class="personal"><aside><div class="person"><div class="avatar">${initials(u.name)}</div><div><b>${esc(u.name)}</b><small>${roles[u.role]}</small></div></div>${tabs('account',sections,tab)}</aside><div class="narrow"><h1>${title}</h1>${tab==='passes'?await passPage():tab==='prints'?await printPage():tab==='following'?subscriptions():tab==='reviews'?history():tab==='cases'?cases||empty('Обращений пока нет'):tab==='notes'?notifications():tab==='help'?help:`<form class="stack panel" id="profile"><div class="muted">${esc(u.email||'Демо-профиль')}</div>
  <label>${u.role==='author'?'Псевдоним':'Имя'}<input required name="name" maxlength="100" value="${esc(u.name)}"></label><label>О себе ${u.role==='author'?'(видно на странице автора)':''}<textarea name="bio" maxlength="800">${esc(u.bio)}</textarea></label><button class="primary">Сохранить</button></form>
  ${S.demos?btn('switch','Демо-кабинеты','secondary','Users'):''} ${btn('logout','Выйти','plain','LogOut')}`}</div></section>`
 }
@@ -45,7 +46,7 @@ export function library(tab='all'){
   const s=shelf(b.id)
   if(tab==='saved')return s?.saved
   if(tab==='bought')return b.owned
-  return b.owned||s?.saved||s?.chapter>=0
+  return b.owned||b.passUntil>Date.now()||s?.saved||s?.chapter>=0
  })
  const orders=table(['Заказ','Книга','Сумма','Статус','Действие'],S.orders.map(o=>['№'+o.id+' · '+date(o.created),esc(o.title),money(o.amount)+(o.serial_terms?'<small>Доступ ко всем главам · завершение по заказу до '+dateTime(JSON.parse(o.serial_terms).finish_due)+'</small>':'')+(o.discount?'<small>Скидка '+money(o.discount)+'</small>':''),badge(o.state),o.state==='paid'?btn('refund','Запросить возврат','text','',o.id):link('account/help','Поддержка','text')]))
  const b=progress[0]
@@ -55,9 +56,11 @@ export function library(tab='all'){
  (b&&tab==='all'?`<div class="resume between">${cover(b)}<div class="grow"><div class="eyebrow">Вы читали</div><h3>${esc(b.title)}</h3>${esc(b.chapters[shelf(b.id).chapter])}<progress aria-label="Прогресс по главам" max="${b.chapters.length}" value="${shelf(b.id).chapter+shelf(b.id).position}"></progress></div>${link('read/'+b.id+'/'+Math.min(shelf(b.id).chapter,b.chapters.length-1),'Продолжить','dark','BookOpen')}</div>`:'')+
  (arr.length?cards(arr):empty('На этой полке пока пусто','Начните читать или отложите понравившуюся книгу.','catalog'))}`
 }
+let expiryTimer
 let size=Number(localStorage.font)||21,theme=localStorage.theme||'paper',timer,reading
 export function stopReading(){
  clearTimeout(timer)
+ clearTimeout(expiryTimer)
  if(reading)savePosition()
  reading=null
  document.body.className=''
@@ -97,6 +100,14 @@ export async function read(id,n){
   if(location.hash.split('?')[0]!=='#read/'+id+'/'+n)return
   scrollTo(0,position*Math.max(0,$('.readingtext').offsetTop+$('.readingtext').offsetHeight-innerHeight))
   reading={id,chapter:n}
+  if(n>0&&b.price&&!b.owned&&b.owner!==S.me?.id&&b.passUntil){
+   const expire=()=>{
+    const remaining=b.passUntil-Date.now()
+    if(remaining<=0)location.reload()
+    else expiryTimer=setTimeout(expire,Math.min(remaining,2147483647))
+   }
+   expire()
+  }
   if(S.me&&!staff())api('progress',{id,chapter:n,position}).catch(error)
  })
  const next=n+1<b.chapters.length

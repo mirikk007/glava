@@ -1,3 +1,4 @@
+import {submitPass} from './passes.js'
 import {printDialog,submitPrint} from './printing.js'
 import {demandDialog,observeDemand,submitDemand} from './demand.js'
 import {serialDialog,submitSerial} from './serials.js'
@@ -141,6 +142,7 @@ document.addEventListener('submit',async e=>{
   if(f.id==='promotionform'){await submitPromotion(f,data);return render(true)}
   if(f.id==='socialform')return await socialSubmit(f,render)
   if(['task','lookup'].includes(f.id))return await handleTask(f,render)
+  if(f.matches('.passform')){await submitPass(f,data,submit.value);return render(true)}
   if(f.id==='printform'){await submitPrint(f,data);return render(true)}
   if(f.id==='demandperiod')return change('admin/demand?'+new URLSearchParams(data))
   if(f.id==='demandrequest'||f.classList.contains('demandsetup')){
