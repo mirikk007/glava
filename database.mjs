@@ -1,3 +1,4 @@
+import {migrateFund} from './pass-fund.mjs'
 import {migratePass} from './passes.mjs'
 import {migratePrint} from './print.mjs'
 import {migrateDemand} from './demand.mjs'
@@ -64,5 +65,6 @@ export function openDatabase(path){
  migrateDemand({db,one,tx})
  migratePrint({db,one,tx})
  migratePass({db,one,tx})
+ migrateFund({db,one,tx})
  return {db,run,one,all,tx}
 }

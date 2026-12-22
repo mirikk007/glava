@@ -661,12 +661,12 @@ test('Абонемент фиксирует подборку, срок и цен
  assert.throws(()=>support('passquote',{...quote,books:[2,7]}))
  support('passquote',quote)
  assert.throws(()=>reader('read',{id:7,chapter:1}),{status:402})
- assert.throws(()=>reader('passactivate',{id,revision,accept:true}),{status:409})
- const activate={id,revision:revision+1,accept:true}
- assert.throws(()=>author('passactivate',activate),{status:403})
- assert.throws(()=>reader('passactivate',{...activate,accept:false}))
- reader('passactivate',activate)
- assert.throws(()=>reader('passactivate',activate),{status:409})
+ assert.throws(()=>reader('passpay',{id,revision,accept:true}),{status:409})
+ const activate={id,revision:revision+1,accept:true,amount:29900,test:true}
+ assert.throws(()=>author('passpay',activate),{status:403})
+ assert.throws(()=>reader('passpay',{...activate,accept:false}))
+ reader('passpay',activate)
+ assert.throws(()=>reader('passpay',activate),{status:409})
  const [row]=reader('mypass')
  assert.equal(row.ends-row.started,10*86400000)
  assert.equal(row.price,29900)
@@ -685,4 +685,83 @@ test('Абонемент фиксирует подборку, срок и цен
  assert.throws(()=>reader('pin',{id:7,chapter:1}))
  assert.ok(reader('read',{id:1,chapter:1}).full)
  assert.ok(reader('read',{id:7,chapter:0}).text)
+})
+
+test('Фонд оплаченного периода: активные чтения, копейка остатка, возврат после начисления',t=>{
+ const {db,reader,finance,controller,auditor,support,author}=setup(t)
+ let now=Date.now()
+ t.mock.method(Date,'now',()=>now)
+ const ids=[2,7]
+ const buyer=reader
+ for(const book of ids){
+  finance('demandsetup',{id:book,kind:'pass',price:34902,terms:'Тестовый период',active:true,revision:0,days:1})
+  const data=JSON.parse(db.one('SELECT live FROM books WHERE id=?',book).live)
+  data.chapters[1].text='Текст страницы. '.repeat(650)
+  db.run('UPDATE books SET live=? WHERE id=?',JSON.stringify(data),book)
+ }
+ const [offer]=buyer('state').books.find(b=>b.id===7).offers
+ buyer('demandrequest',{id:offer.id,revision:1,accept:true})
+ const [{id}]=support('passdesk')
+ support('passquote',{id,revision:1,price:34902,days:1,books:ids})
+ const pay={id,revision:2,test:true,accept:true,amount:34902}
+ assert.throws(()=>buyer('passpay',{...pay,amount:34900}))
+ assert.equal(finance('passfund').length,0)
+ buyer('passpay',pay)
+ assert.throws(()=>buyer('passpay',pay))
+ const report=()=>auditor('passfund')[0]
+ assert.equal(report().held,17501)
+ assert.throws(()=>buyer('passfund'))
+ assert.throws(()=>finance('passclose',{id}))
+ for(const book of ids){
+  const chapter=buyer('read',{id:book,chapter:1}).key
+  const pulse=page=>buyer('passpulse',{id:book,chapter,page})
+  assert.throws(()=>pulse(90))
+  pulse(0)
+  now+=90000
+  pulse(0)
+  for(let i=0;i<40;i++){now+=15000;pulse(i%5);pulse(i%5)}
+ }
+ const preview=report()
+ assert.deepEqual(preview.titles.map(t=>[t.ms,t.pages,t.expected]),[[600000,5,8751],[600000,5,8750]])
+ assert.equal(preview.actual,0)
+ db.run('UPDATE passes SET ends=? WHERE id=?',now,id)
+ assert.throws(()=>controller('passclose',{id}))
+ finance('passclose',{id})
+ assert.throws(()=>finance('passclose',{id}))
+ assert.deepEqual([report().held,report().actual,report().difference],[0,17501,0])
+ const credited=report().titles[0]
+ db.run("UPDATE ledger SET amount=amount-1 WHERE kind='pass_credit' AND ref=?",credited.id)
+ assert.equal(report().difference,1)
+ db.run("UPDATE ledger SET amount=amount+1 WHERE kind='pass_credit' AND ref=?",credited.id)
+ const refund={id,accept:true,amount:34902}
+ assert.throws(()=>author('passrefund',refund))
+ assert.throws(()=>buyer('passrefund',{...refund,amount:100}))
+ buyer('passrefund',refund)
+ assert.throws(()=>buyer('passrefund',refund))
+ const end=report()
+ assert.deepEqual([end.refund_amount,end.actual,end.held,end.difference],[34902,0,0,0])
+ assert.equal(db.one("SELECT count(*) n FROM ledger WHERE kind='pass_reversal'").n,2)
+ assert.equal(buyer('mypass')[0].state,'refunded')
+})
+
+test('Фонд без чтений остаётся в резерве, досрочный возврат отзывает доступ',t=>{
+ const {db,reader,support,finance}=setup(t)
+ for(const book of [2,7]){
+  finance('demandsetup',{id:book,kind:'pass',price:34900,terms:'Пилот',active:true,revision:0})
+  const [offer]=reader('state').books.find(b=>b.id===book).offers
+  reader('demandrequest',{id:offer.id,revision:1,accept:true})
+  const [{id}]=support('passdesk')
+  support('passquote',{id,revision:1,price:34900,days:1,books:[book]})
+  reader('passpay',{id,revision:2,test:true,amount:34900,accept:true})
+  if(book===2){
+   db.run('UPDATE passes SET ends=? WHERE id=?',Date.now(),id)
+   finance('passclose',{id})
+   const [row]=finance('passfund')
+   assert.deepEqual([row.held,row.actual,row.difference],[17500,0,0])
+  }else{
+   assert.ok(reader('read',{id:book,chapter:1}).text)
+   reader('passrefund',{id,accept:true,amount:34900})
+   assert.throws(()=>reader('read',{id:book,chapter:1}),{status:402})
+  }
+ }
 })

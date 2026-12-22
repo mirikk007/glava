@@ -1,3 +1,4 @@
+import {charge} from './pass-fund.mjs'
 import {check,valid} from './security.mjs'
 
 export function migratePass({db,one,tx}){
@@ -25,11 +26,11 @@ export function passExpiry({one},user,book){
 
 export function passAction(ctx){
  const {action,uid,id,p,all,run,one,book,visible,requireRight}=ctx
- if(!['passdesk','mypass','passquote','passdecline','passactivate'].includes(action))return
+ if(!['passdesk','mypass','passquote','passdecline','passpay'].includes(action))return
  const staff=['passdesk','passquote','passdecline'].includes(action)
  requireRight(staff?'pass.manage':'personal.use')
  if(action==='passdesk'||action==='mypass'){
-  return all(`SELECT p.*,r.terms,r.created,o.book source,json_extract(b.live,'$.title') title FROM passes p
+  return all(`SELECT p.*,pay.amount paidAmount,pay.refund_amount refundAmount,r.terms,r.created,o.book source,json_extract(b.live,'$.title') title FROM passes p LEFT JOIN pass_payments pay ON pay.pass=p.id
    JOIN demand_requests r ON r.offer=p.offer AND r.user=p.user JOIN demand_offers o ON o.id=p.offer
    JOIN books b ON b.id=o.book WHERE ? OR p.user=? ORDER BY p.id DESC`,+staff,uid)
    .map(row=>({...row,state:row.state==='active'&&Date.now()>=row.ends?'expired':row.state,
@@ -60,9 +61,10 @@ export function passAction(ctx){
  }else{
   check(row.state==='quoted'&&p.accept===true,'Подтвердите условия предложения',409)
   check(all('SELECT book FROM pass_books WHERE pass=?',id).every(r=>visible(book(r.book))),'Состав изменился. Попросите поддержку обновить предложение.',409)
+  charge(ctx,row)
   const now=Date.now()
   run("UPDATE passes SET state='active',started=?,ends=?,revision=revision+1 WHERE id=?",now,now+row.days*86400000,id)
-  note='Доступ к книгам активирован.'
+  note='Тестовая оплата принята. Доступ к книгам активирован.'
  }
  run("INSERT INTO notifications(user,kind,body) VALUES(?,'pass',?)",row.user,'Абонемент №'+id+'. '+note)
  ctx.audit('Абонемент №'+id+' · '+note,'product')

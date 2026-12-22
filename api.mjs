@@ -1,3 +1,4 @@
+import {fundAction} from './pass-fund.mjs'
 import {passAction,passExpiry} from './passes.mjs'
 import {printing} from './print.mjs'
 import {demand,demandState} from './demand.mjs'
@@ -85,7 +86,7 @@ export function makeAPI(db,{demo=false}={}){
    return {...data.chapters[i],full}
   }
   check(u,'Войдите в аккаунт',401)
-  const handled=passAction(ctx)??printing(ctx)??demand(ctx)??analytics(ctx)??serialAction(ctx)??promotionAction(ctx)??community(ctx)??manageAccess(ctx)??operations(ctx)
+  const handled=fundAction(ctx)??passAction(ctx)??printing(ctx)??demand(ctx)??analytics(ctx)??serialAction(ctx)??promotionAction(ctx)??community(ctx)??manageAccess(ctx)??operations(ctx)
   if(handled!==undefined)return handled
   if(['profile','ticket','refund','bookmark','pin','progress','become'].includes(action))requireRight('personal.use')
   if(action==='profile'){

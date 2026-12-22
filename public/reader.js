@@ -56,11 +56,33 @@ export function library(tab='all'){
  (b&&tab==='all'?`<div class="resume between">${cover(b)}<div class="grow"><div class="eyebrow">Вы читали</div><h3>${esc(b.title)}</h3>${esc(b.chapters[shelf(b.id).chapter])}<progress aria-label="Прогресс по главам" max="${b.chapters.length}" value="${shelf(b.id).chapter+shelf(b.id).position}"></progress></div>${link('read/'+b.id+'/'+Math.min(shelf(b.id).chapter,b.chapters.length-1),'Продолжить','dark','BookOpen')}</div>`:'')+
  (arr.length?cards(arr):empty('На этой полке пока пусто','Начните читать или отложите понравившуюся книгу.','catalog'))}`
 }
+let pulseTimer,lastActivity=0
+for(const event of ['pointerdown','keydown','scroll','focus'])addEventListener(event,()=>{lastActivity=Date.now()},{passive:true})
+function measureReading(id,chapter){
+ lastActivity=Date.now()
+ const pulse=()=>{
+  if(document.hidden||!document.hasFocus()||Date.now()-lastActivity>60000)return
+  const pages=document.querySelectorAll('.readingtext [data-page]')
+  const page=Array.from(pages).find(el=>el.getBoundingClientRect().bottom>innerHeight*.3)
+  if(page&&page.getBoundingClientRect().top<innerHeight)api('passpulse',{id,chapter,page:Number(page.dataset.page)}).catch(()=>{})
+ }
+ pulse()
+ pulseTimer=setInterval(pulse,15000)
+}
+function readingPages(text){
+ const pages=[]
+ for(let offset=0;offset<text.length;offset+=1800){
+  const chunk=text.slice(offset,offset+1800)
+  pages.push(`<span data-page="${pages.length}">${esc(chunk).replaceAll('\n','<br>')}</span>`)
+ }
+ return '<p>'+pages.join('')+'</p>'
+}
 let expiryTimer
 let size=Number(localStorage.font)||21,theme=localStorage.theme||'paper',timer,reading
 export function stopReading(){
  clearTimeout(timer)
  clearTimeout(expiryTimer)
+ clearInterval(pulseTimer)
  if(reading)savePosition()
  reading=null
  document.body.className=''
@@ -100,6 +122,7 @@ export async function read(id,n){
   if(location.hash.split('?')[0]!=='#read/'+id+'/'+n)return
   scrollTo(0,position*Math.max(0,$('.readingtext').offsetTop+$('.readingtext').offsetHeight-innerHeight))
   reading={id,chapter:n}
+  if(b.price&&!b.owned&&b.owner!==S.me?.id&&b.passUntil>Date.now())measureReading(id,chapter.key)
   if(n>0&&b.price&&!b.owned&&b.owner!==S.me?.id&&b.passUntil){
    const expire=()=>{
     const remaining=b.passUntil-Date.now()
@@ -116,7 +139,7 @@ export async function read(id,n){
  ${['light','paper','night'].map((t,i)=>btn('theme','','swatch '+t,'',t,['Светлая','Бумага','Ночная'][i])).join('')}
  ${btn('pin',icon('Bookmark',19,pinned),pinned?'round saved':'round','',id+':'+(pinned?-1:n),'Закладка главы')}</div></div>
  <article class="readingtext"><div class="muted">Глава ${n+1} из ${b.chapters.length}</div>
- <h1>${esc(chapter.title)}</h1>${chapter.text.split(/\n+/).map(t=>'<p>'+esc(t)+'</p>').join('')}
+ <h1>${esc(chapter.title)}</h1>${b.passUntil>Date.now()&&!b.owned?readingPages(chapter.text):chapter.text.split(/\n+/).map(t=>'<p>'+esc(t)+'</p>').join('')}
  <div class="between readbottom">${n?link('read/'+id+'/'+(n-1),'Назад','secondary','ArrowLeft'):link('book/'+id,'О книге','secondary')}
  ${!next?link('library','Моя полка','primary','BookMarked'):chapter.full?link('read/'+id+'/'+(n+1),'Следующая глава','primary'):staff()?btn('switch','Сменить кабинет'):btn('buy','Купить за '+b.price+' ₽ и продолжить','primary','',id+':'+(n+1))}</div></article>${comments}`
 }

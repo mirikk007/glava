@@ -1,4 +1,4 @@
-import {passPage} from './passes.js'
+import {passPage,fundPage} from './passes.js'
 import {printPage} from './printing.js'
 import {demandDesk} from './demand.js'
 import {analyticsPage} from './analytics.js'
@@ -30,7 +30,7 @@ const actions=[
  ['support','Обращения','MessageSquare','ticket.manage'],['lookup','Поиск заказа','Search','order.lookup'],
  ['promos','Акции','Tag','promo.prepare'],['promos','Акции','Tag','promo.approve'],
  ['money','Возвраты и выплаты','Wallet','payment.read'],['orders','Заказы','ShoppingBag','payment.read'],
- ['passes','Абонементы','BookOpen','pass.manage'],['prints','Печатные заказы','BookOpen','print.manage'],['demand','Спрос на форматы','ChartNoAxesCombined','analytics.read'],['analytics','Аналитика продаж','ChartNoAxesCombined','analytics.read'],['reconcile','Сверка','ChartNoAxesCombined','reconcile.read'],['settings','Настройки','Settings','settings.manage'],
+ ['passfund','Фонд абонементов','ChartNoAxesCombined','reconcile.read'],['passes','Абонементы','BookOpen','pass.manage'],['prints','Печатные заказы','BookOpen','print.manage'],['demand','Спрос на форматы','ChartNoAxesCombined','analytics.read'],['analytics','Аналитика продаж','ChartNoAxesCombined','analytics.read'],['reconcile','Сверка','ChartNoAxesCombined','reconcile.read'],['settings','Настройки','Settings','settings.manage'],
  ['log','Журнал доступа','History','access.log'],['log','Журнал событий','History','audit.read'],
  ['matrix','Матрица прав','LockKeyhole']
 ]
@@ -103,7 +103,7 @@ function settings(){
  return table(['Функция','Состояние','Решение'],[['sales','Покупки',S.salesOpen],['submissions','Новые рукописи',S.submissions]].map(([k,n,on])=>[n,pill(on?'Работает':'Приостановлено',on?'paid':'changes'),op('setting',on?'Приостановить':'Включить',k)]))+'<h3>История настроек</h3>'+table(['Версия','Дата','Функция','Значение','Автор'],S.settings.map(o=>[o.id,date(o.created),o.setting==='sales'?'Покупки':'Приём рукописей',o.value==='on'?'Вкл':'Выкл',person(o.actor)]))
 }
 const renderers={
- passes:()=>passPage(true),prints:()=>printPage(true),demand:demandDesk,analytics:analyticsPage,serials:serialDesk,promos:promotions,users:people,grants,queue:showQueue,cases,books:showBooks,schedule,support:showSupport,money:moneyArea,reconcile,settings,matrix,
+ passfund:fundPage,passes:()=>passPage(true),prints:()=>printPage(true),demand:demandDesk,analytics:analyticsPage,serials:serialDesk,promos:promotions,users:people,grants,queue:showQueue,cases,books:showBooks,schedule,support:showSupport,money:moneyArea,reconcile,settings,matrix,
  licenses:()=>table(['Автор','Территория','Срок','Решение'],S.licenses.map(u=>[esc(u.name),esc(u.territory)||'Демо',stamp(u.license_until),op('suspend','Приостановить',u.id)])),
  lookup:()=>`<form class="stack panel narrow" id="lookup"><label>Номер заказа<input type="number" required min="1" name="orderNo" placeholder="Например, 1"></label><button class="primary">Найти заказ</button></form>`,
  orders:()=>table(['Заказ','Книга','Оплата','Автору','Статус'],S.transactions.map(o=>['№'+o.id+' · '+date(o.created),esc(o.title),money(o.amount)+(o.discount?'<small>Скидка '+money(o.discount)+' · '+(o.funding==='platform'?'площадка':'автор')+'</small>':''),money(o.state==='refunded'?0:o.royalty),badge(o.state)])),
@@ -122,7 +122,7 @@ export async function adminArea(tab){
  ${S.alerts?.length?note('Аварийные назначения: '+S.alerts.map(a=>'№'+a.id+' · '+esc(a.incident)+' до '+stamp(a.until)).join(', ')):''}
  ${S.me.until?note('Временный доступ до '+stamp(S.me.until)):''}
  <div class="counters">${metrics().map(([name,value,path,i,filter])=>link('admin/'+path+(filter?'?filter='+encodeURIComponent(filter):''),`<div class="between">${icon(i,22)}${icon('ChevronRight',16)}</div><strong>${value}</strong><span>${name}</span>`)).join('')}</div>
- ${['lookup','analytics','demand','prints','passes'].includes(tab)?'':`<div class="desksearch">${icon('Search')}<input type="search" placeholder="Поиск по разделу" aria-label="Поиск по разделу" id="desksearch" value="${esc(q)}"><span id="matches"></span></div>`}
+ ${['lookup','analytics','demand','prints','passes','passfund'].includes(tab)?'':`<div class="desksearch">${icon('Search')}<input type="search" placeholder="Поиск по разделу" aria-label="Поиск по разделу" id="desksearch" value="${esc(q)}"><span id="matches"></span></div>`}
  <div class="results">${await renderers[tab]()}</div></section></div>`
 }
 export function filterRows(){
