@@ -1,0 +1,110 @@
+import {salePaused,dateTime} from './serials.js'
+import {subscriptions,notifications,history,discussion} from './community.js'
+import {$,S,api,esc,icon,btn,link,cover,cards,empty,option,getBook,full,shelf,staff,initials,dialog,pageTitle,roles,table,tabs,badge,date,money,go,error} from './ui.js'
+import {checkout} from './store.js'
+
+export function auth(mode='login',target=''){
+ const reg=mode==='register'
+ dialog(reg?'Создать аккаунт':mode==='demo'?'Демо-кабинеты':'Войти в «Главу»',`
+ ${mode==='demo'?'':`<form id="login" class="stack" data-mode="${mode}">
+ ${reg?'<label>Имя или псевдоним<input required name="name" maxlength="100"></label>':''}
+ <label>Электронная почта<input type="email" name="email" autocomplete="email" required></label>
+ <label>Пароль<input type="password" name="password" minlength="8" maxlength="160" placeholder="От 8 символов" required autocomplete="${reg?'new':'current'}-password"></label>
+ ${reg?'':'<label>Код сотрудника <small>Для обычного входа оставьте пустым</small><input name="otp" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></label>'}
+ ${reg?'<label class="row"><input type="checkbox" name="author" '+(target==='studio'?'checked':'')+'> Хочу публиковать книги</label>':''}
+ <button class="primary">${reg?'Зарегистрироваться':'Войти'}</button>
+ ${btn('authmode',reg?'Уже есть аккаунт':'Создать аккаунт','text','',reg?'login':'register')}</form>`}
+ ${S.demos?`<p class="muted">Демо-кабинеты · изолированная база</p>
+ <div class="pickrole">${S.demos.map(d=>btn('demo','<span>'+esc(d.alias||roles[d.role])+'<small>'+esc(d.name)+'</small></span>',target==='studio'&&d.id===2?'primary':'secondary',({reader:'BookOpen',author:'Feather',editor:'LibraryBig',moderator:'BookOpenText',rights:'FileText',support:'MessageSquare',admin:'ShieldCheck',controller:'CheckCheck',finance:'Wallet',auditor:'History'})[d.role],d.id)).join('')}</div>`:''}
+ <div class="row">${btn('desk','Принять приглашение','text','LockKeyhole','invite')}</div>`,!!S.demos)
+}
+export function accountMenu(){
+ const u=S.me
+ dialog(esc(u.name),`<p class="muted">${roles[u.role]} · ${esc(u.email||'Демо-профиль')}</p><div class="stack">
+ ${staff()?link('admin','Управление платформой','secondary','ShieldCheck'):link('library','Моя полка','secondary','LibraryBig')+link('studio','Кабинет автора','secondary','Feather')+link('account','Настройки и поддержка','secondary','Settings')}
+ ${!staff()?link('account/following','Мои подписки','secondary','Users')+link('account/notes','Уведомления · '+S.unread,'secondary','Bell'):''}
+ ${(S.demos?btn('switch','Сменить демо-кабинет','secondary','Users'):'')+btn('logout','Выйти','plain','LogOut')}</div>`)
+}
+export function account(tab='profile'){
+ const u=S.me;pageTitle('Личный кабинет')
+ if(staff())return link("admin","Вернуться к управлению","primary")
+ const help=`<form id="ticket" class="stack panel"><h3>Написать в поддержку</h3><label>Вопрос или жалоба<textarea required name="message" maxlength="1500" placeholder="Укажите книгу или номер заказа"></textarea></label><button class="primary">Отправить</button></form>${S.tickets.map(t=>`<div class="panel"><b>Обращение №${t.id}</b><p>${esc(t.message)}</p><div class="notice">${esc(t.answer)||'Ждёт ответа'}</div>${t.status==='closed'?btn('desk','Открыть повторно','text','','reopen:'+t.id):''}</div>`).join('')}`
+ const cases=S.myCases.map(c=>`<div class="panel"><b>Дело №${c.id}</b><p>${esc(c.details)}</p><p>${esc(c.decision)||'На рассмотрении'}</p>${c.state==='closed'&&!c.previous&&!c.appealed&&(!c.post||(c.hidden_post?!c.own:c.own))?btn('desk','Обжаловать','text','','appeal:'+c.id):''}</div>`).join('')
+ const sections=[['profile','Профиль'],['following','Подписки'],['reviews','Мои оценки'],['notes','Уведомления'+(S.unread?' ('+S.unread+')':'')],['help','Поддержка'],['cases','Мои дела']]
+ const title=sections.find(([key])=>key===tab)?.[1]||'Профиль'
+ pageTitle(title)
+ return `<section class="personal"><aside><div class="person"><div class="avatar">${initials(u.name)}</div><div><b>${esc(u.name)}</b><small>${roles[u.role]}</small></div></div>${tabs('account',sections,tab)}</aside><div class="narrow"><h1>${title}</h1>${tab==='following'?subscriptions():tab==='reviews'?history():tab==='cases'?cases||empty('Обращений пока нет'):tab==='notes'?notifications():tab==='help'?help:`<form class="stack panel" id="profile"><div class="muted">${esc(u.email||'Демо-профиль')}</div>
+ <label>${u.role==='author'?'Псевдоним':'Имя'}<input required name="name" maxlength="100" value="${esc(u.name)}"></label><label>О себе ${u.role==='author'?'(видно на странице автора)':''}<textarea name="bio" maxlength="800">${esc(u.bio)}</textarea></label><button class="primary">Сохранить</button></form>
+ ${S.demos?btn('switch','Демо-кабинеты','secondary','Users'):''} ${btn('logout','Выйти','plain','LogOut')}`}</div></section>`
+}
+export function library(tab='all'){
+ pageTitle('Моя полка')
+ const progress=S.shelf.filter(s=>s.chapter>=0).map(s=>getBook(s.book)).filter(Boolean)
+ const arr=tab==='reading'?progress:S.books.filter(b=>{
+  const s=shelf(b.id)
+  if(tab==='saved')return s?.saved
+  if(tab==='bought')return b.owned
+  return b.owned||s?.saved||s?.chapter>=0
+ })
+ const orders=table(['Заказ','Книга','Сумма','Статус','Действие'],S.orders.map(o=>['№'+o.id+' · '+date(o.created),esc(o.title),money(o.amount)+(o.serial_terms?'<small>Доступ ко всем главам · завершение по заказу до '+dateTime(JSON.parse(o.serial_terms).finish_due)+'</small>':'')+(o.discount?'<small>Скидка '+money(o.discount)+'</small>':''),badge(o.state),o.state==='paid'?btn('refund','Запросить возврат','text','',o.id):link('account/help','Поддержка','text')]))
+ const b=progress[0]
+ return `<div class="between heading"><h1>Моя полка</h1>${link('account','Профиль','secondary','Settings')}</div>
+ ${tabs('library',[['all','Все книги'],['reading','Читаю'],['saved','Отложенные'],['bought','Купленные'],['orders','История покупок']],tab)}
+ ${tab==='orders'?'<p class="notice">Все операции проходят в тестовом режиме.</p>'+orders:
+ (b&&tab==='all'?`<div class="resume between">${cover(b)}<div class="grow"><div class="eyebrow">Вы читали</div><h3>${esc(b.title)}</h3>${esc(b.chapters[shelf(b.id).chapter])}<progress aria-label="Прогресс по главам" max="${b.chapters.length}" value="${shelf(b.id).chapter+shelf(b.id).position}"></progress></div>${link('read/'+b.id+'/'+Math.min(shelf(b.id).chapter,b.chapters.length-1),'Продолжить','dark','BookOpen')}</div>`:'')+
+ (arr.length?cards(arr):empty('На этой полке пока пусто','Начните читать или отложите понравившуюся книгу.','catalog'))}`
+}
+let size=Number(localStorage.font)||21,theme=localStorage.theme||'paper',timer,reading
+export function stopReading(){
+ clearTimeout(timer)
+ if(reading)savePosition()
+ reading=null
+ document.body.className=''
+}
+function savePosition(){
+ if(!reading||!S.me||staff())return
+ const position=Math.min(1,scrollY/Math.max(1,($('.readingtext')?.offsetTop||0)+($('.readingtext')?.offsetHeight||0)-innerHeight))
+ const {id,chapter}=reading
+ api('progress',{id,chapter,position}).catch(error)
+}
+addEventListener('scroll',()=>{if(reading){clearTimeout(timer);timer=setTimeout(savePosition,400)}},{passive:true})
+addEventListener('pagehide',savePosition)
+function style(){
+ document.body.className='reading '+theme
+ document.documentElement.style.setProperty('--font',size+'px')
+ localStorage.font=size;localStorage.theme=theme
+}
+export function readerAction(act,v){
+ const {id,chapter}=reading,b=getBook(id)
+ if(act==='font')size=Math.max(16,Math.min(34,size+Number(v)))
+ if(act==='theme')theme=v
+ if(act==='toc')dialog('Содержание',b.chapters.map((t,i)=>link('read/'+id+'/'+i,esc(t)+(i===shelf(id)?.pin?icon('Bookmark',18,true):''),i===chapter?'chapter text':'chapter')).join(''))
+ style()
+}
+export async function read(id,n){
+ const b=getBook(id)
+ if(!b||!b.chapters[n])return empty('Глава недоступна','','catalog')
+ if(!full(b)&&n>0){return `<div class="empty"><h2>Глава доступна после покупки</h2>${salePaused(b)?'<p class="muted">Продажи приостановлены</p>':staff()?btn('switch','Сменить кабинет'):btn('buy','Купить за '+b.price+' ₽','primary','ShoppingBag',id+':'+n)} ${link('book/'+id,'К книге','secondary')}</div>`}
+ const chapter=await api('read',{id,chapter:n})
+ const comments=await discussion(b,chapter.key)
+ if(location.hash.split('?')[0]!=='#read/'+id+'/'+n)return ''
+ pageTitle(chapter.title)
+ const pinned=shelf(id)?.pin===n
+ const position=shelf(id)?.chapter===n?shelf(id).position:0
+ style()
+ requestAnimationFrame(()=>{
+  if(location.hash.split('?')[0]!=='#read/'+id+'/'+n)return
+  scrollTo(0,position*Math.max(0,$('.readingtext').offsetTop+$('.readingtext').offsetHeight-innerHeight))
+  reading={id,chapter:n}
+  if(S.me&&!staff())api('progress',{id,chapter:n,position}).catch(error)
+ })
+ const next=n+1<b.chapters.length
+ return `<div class="readtop between">${link('book/'+id,esc(b.title),'plain','ArrowLeft')}
+ <div class="row">${btn('toc','','round','List','','Содержание')+btn('font','А−','round','','-2','Меньше')+btn('font','А+','round','','2','Больше')}
+ ${['light','paper','night'].map((t,i)=>btn('theme','','swatch '+t,'',t,['Светлая','Бумага','Ночная'][i])).join('')}
+ ${btn('pin',icon('Bookmark',19,pinned),pinned?'round saved':'round','',id+':'+(pinned?-1:n),'Закладка главы')}</div></div>
+ <article class="readingtext"><div class="muted">Глава ${n+1} из ${b.chapters.length}</div>
+ <h1>${esc(chapter.title)}</h1>${chapter.text.split(/\n+/).map(t=>'<p>'+esc(t)+'</p>').join('')}
+ <div class="between readbottom">${n?link('read/'+id+'/'+(n-1),'Назад','secondary','ArrowLeft'):link('book/'+id,'О книге','secondary')}
+ ${!next?link('library','Моя полка','primary','BookMarked'):chapter.full?link('read/'+id+'/'+(n+1),'Следующая глава','primary'):staff()?btn('switch','Сменить кабинет'):btn('buy','Купить за '+b.price+' ₽ и продолжить','primary','',id+':'+(n+1))}</div></article>${comments}`
+}

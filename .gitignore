@@ -1,0 +1,11 @@
+data/
+node_modules/
+.env
+.env.*
+*.sqlite*
+*.db
+*.db-*
+first-access.txt
+*.log
+*.zip
+*.bundle

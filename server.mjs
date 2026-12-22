@@ -1,0 +1,64 @@
+import {checkDeadlines} from './serials.mjs'
+import { createServer } from 'node:http'
+import { readFileSync,existsSync,mkdirSync,writeFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { openDatabase } from './database.mjs'
+import { bootstrap } from './security.mjs'
+import { makeAPI } from './api.mjs'
+
+const root=fileURLToPath(new URL('./public/',import.meta.url))
+const demo=process.argv.includes('--demo')
+const port=Number(process.env.GLAVA_PORT||(demo?4174:4173))
+const sessionName=demo?'glava_demo':'glava'
+const failed=[]
+const data=new URL('./data/',import.meta.url)
+if(!demo)mkdirSync(data,{recursive:true})
+const db=openDatabase(demo?':memory:':process.env.GLAVA_DB||fileURLToPath(new URL('store.sqlite',data)))
+const api=makeAPI(db,{demo})
+function scanDeadlines(){
+ try{db.tx(()=>checkDeadlines(db))}
+ catch(error){console.error('Ошибка проверки сроков',error.message)}
+}
+scanDeadlines()
+setInterval(scanDeadlines,30000).unref()
+if(!demo){
+ const codes=bootstrap(db)
+ if(codes.length)writeFileSync(new URL('first-access.txt',data),'Глава. Одноразовые приглашения на 24 часа. Храните отдельно.\n'+codes.join('\n')+'\n', {mode:0o600})
+}
+const mime={html:'text/html; charset=utf-8',js:'text/javascript; charset=utf-8',css:'text/css',webp:'image/webp',svg:'image/svg+xml'}
+const hosts=['127.0.0.1:'+port,'localhost:'+port]
+createServer(async(req,res)=>{
+ const send=(status,out)=>{res.statusCode=status;res.end(JSON.stringify(out))}
+ res.setHeader('X-Content-Type-Options','nosniff')
+ res.setHeader('Content-Security-Policy',"default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+ res.setHeader('Cache-Control','no-store')
+ res.setHeader('Content-Type','application/json; charset=utf-8')
+ try{
+  if(!hosts.includes(req.headers.host))return send(403,{error:'Только локальный доступ'})
+  if(req.method==='POST'&&/^\/api\/[a-z]+$/.test(req.url)){
+   if(req.headers.origin!=='http://'+req.headers.host||req.headers['content-type']!=='application/json')return send(403,{error:'Доступ запрещён'})
+   let bytes=0,chunks=[]
+   for await(const part of req){bytes+=part.length;if(bytes>6000000)return send(413,{error:'Размер книги превышает 6 МБ'});chunks.push(part)}
+   const body=JSON.parse(Buffer.concat(chunks).toString())
+   const token=req.headers.cookie?.split('; ').find(s=>s.startsWith(sessionName+'='))?.split('=')[1]||''
+   const action=req.url.slice(5)
+   const limited=['login','activate','enroll','register'].includes(action)
+   while(failed.length&&failed[0]<Date.now()-60000)failed.shift()
+   if(limited&&failed.length>=12)return send(429,{error:'Слишком много неудачных попыток, повторите через минуту'})
+   let result
+   try{result=api(action,body,token,(v,ttl)=>res.setHeader('Set-Cookie',sessionName+'='+v+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+(ttl||0)))}
+   catch(e){if(limited)failed.push(Date.now());throw e}
+   return send(200,result)
+  }
+  const path=req.url.split('?',1)[0]
+  const file=path==='/'?'index.html':path.slice(1)
+  const type=mime[file.split('.').at(-1)]
+  if(req.method!=='GET'||!/^[-\w]+\.\w+$/.test(file)||!type||!existsSync(root+file))return send(404,{error:'Страница не найдена'})
+  res.setHeader('Content-Type',type)
+  if(file.endsWith('.webp'))res.setHeader('Cache-Control','public,max-age=3600')
+  res.end(readFileSync(root+file))
+ }catch(e){
+  if(!e.status)console.error(e.message)
+  send(e.status||500,{error:e.status?e.message:'Не удалось завершить запрос'})
+ }
+}).listen(port,'127.0.0.1',()=>console.log('Глава — http://127.0.0.1:'+port))
