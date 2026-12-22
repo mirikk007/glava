@@ -571,3 +571,33 @@ test('Каналы: месяц первой оплаты, стоимость п�
 
 
 
+
+test('Заявки по форматам сохраняют цену и считаются один раз по каналу регистрации',t=>{
+ const {db,guest,finance,auditor,reader,client}=setup(t)
+ const book=7
+ const print={id:book,kind:'print',price:99000,terms:'Мягкая обложка с доставкой',active:true,revision:0}
+ assert.throws(()=>auditor('demandsetup',print),{status:403})
+ assert.throws(()=>reader('demandreport'),{status:403})
+ finance('demandsetup',print)
+ finance('demandsetup',{...print,kind:'pass',price:34900,terms:'Доступ к подборке 30 дней'})
+ const offers=guest('state').books.find(b=>b.id===book).offers
+ assert.equal(offers.length,2)
+ const o=offers.find(x=>x.kind==='print')
+ const action={id:o.id,revision:o.revision,accept:true}
+ assert.throws(()=>guest('demandrequest',action),{status:401})
+ const buyer=client()
+ buyer('register',{name:'Тест спроса',email:'demand@example.invalid',password:'example-123',channel:'telegram'})
+ const before=db.one('SELECT count(*) n FROM orders').n
+ for(let i=0;i<2;i++){
+  buyer('demandview',action)
+  buyer('demandrequest',action)
+ }
+ assert.equal(db.one('SELECT count(*) n FROM orders').n,before)
+ assert.deepEqual(auditor('demandreport').rows.map(r=>[r.kind,r.channel,r.views,r.requests]),[['print','telegram',1,1]])
+ finance('demandsetup',{...print,price:120000,revision:o.revision})
+ assert.throws(()=>reader('demandrequest',action),{status:409})
+ assert.equal(db.one('SELECT price FROM demand_requests').price,99000)
+ assert.equal(buyer('state').books.find(b=>b.id===book).offers.find(x=>x.id===o.id).requested,true)
+ finance('demandsetup',{...print,active:false,revision:o.revision+1})
+ assert.equal(guest('state').books.find(b=>b.id===book).offers.length,1)
+})

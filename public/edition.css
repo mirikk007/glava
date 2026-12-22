@@ -231,5 +231,10 @@ body:has(.desk){background:#f8f8f6}
 }
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{transition:none!important}}
 #serialdates[hidden]{display:none}
+.pilot-offers{margin:22px 0;border-top:1px solid var(--line)}
+.pilot-offers article{padding:16px 0;border-bottom:1px solid var(--line)}
+.pilot-offers article h3{margin:0}
+.pilot-offers article p{white-space:pre-line}
+.pilot-offers button{margin-top:12px}
 
 

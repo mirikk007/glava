@@ -1,3 +1,4 @@
+import {demandDialog,observeDemand,submitDemand} from './demand.js'
 import {serialDialog,submitSerial} from './serials.js'
 import {promotionDialog,submitPromotion} from './promotions.js'
 import {socialAction,socialSubmit,focusTarget,poll} from './community.js'
@@ -14,6 +15,7 @@ if(!sessionStorage.getItem(firstSourceKey)){
  const query=new URLSearchParams(location.search)
  sessionStorage.setItem(firstSourceKey,(query.get('utm_source')||'direct').slice(0,64))
 }
+let demandObserver
 let destination='',revision=0,pendingAction
 async function render(keep=false){
  const top=scrollY,seq=++revision
@@ -33,6 +35,8 @@ async function render(keep=false){
   const content=guarded?empty('Войдите, чтобы продолжить')+btn('auth','Войти','primary'):await (Object.hasOwn(pages,path)?pages[path]():home())
   if(seq!==revision)return
   $('#page').innerHTML=(path==='read'?'':header())+'<main class="wrap">'+content+'</main>'+(path==='read'?'':footer())
+  demandObserver?.disconnect()
+  demandObserver=observeDemand()
   filterRows()
   if($('#editor'))$('#editor').dataset.path=location.hash
   scrollTo(0,keep?top:0)
@@ -43,6 +47,7 @@ async function render(keep=false){
    const {act,id,chapter,pendingValue}=pendingAction
    pendingAction=null
    if(act==='social')await socialAction(pendingValue,render)
+   if(act==='demand')demandDialog(id)
    if(act==='buy'&&getBook(id)&&!getBook(id).owned)await checkout(id,chapter)
    if(act==='bookmark'&&!shelf(id)?.saved)await update('bookmark',{id},'Добавлено на полку')
   }
@@ -102,6 +107,9 @@ async function click(el){
    if(!S.me&&v!=='jump:')return login(location.hash.slice(1),'login',{act,pendingValue:v})
    return socialAction(v,render)
   case 'serial':return serialDialog(id)
+  case 'demand':
+   if(!S.me)return login(location.hash.slice(1),'login',{act,id})
+   return demandDialog(id)
   case 'promotion':return promotionDialog(type,Number(key))
   case 'desk':return deskAction(v,render)
   case 'withdraw':return update(act,{},'Заявка на выплату создана')
@@ -131,6 +139,11 @@ document.addEventListener('submit',async e=>{
   if(f.id==='promotionform'){await submitPromotion(f,data);return render(true)}
   if(f.id==='socialform')return await socialSubmit(f,render)
   if(['task','lookup'].includes(f.id))return await handleTask(f,render)
+  if(f.id==='demandperiod')return change('admin/demand?'+new URLSearchParams(data))
+  if(f.id==='demandrequest'||f.classList.contains('demandsetup')){
+   await submitDemand(f,data)
+   return render(true)
+  }
   if(f.id==='analyticsperiod')return change('admin/analytics?'+new URLSearchParams(data))
   if(f.id==='channelcost'){
    await api('channelcost',{month:data.month,channel:data.channel,amount:Math.round(Number(data.amount)*100)})

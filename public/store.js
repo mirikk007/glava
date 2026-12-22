@@ -1,3 +1,4 @@
+import {demandCards} from './demand.js'
 import {salePaused,serialDetails} from './serials.js'
 import {subscribe,fanCount,bell,discussion,reviewJump} from './community.js'
 import {$,S,api,esc,icon,btn,link,cards,cover,saveBtn,rating,empty,option,money,getBook,full,shelf,staff,initials,genres,dialog,pageTitle} from './ui.js'
@@ -81,6 +82,7 @@ export async function detail(id){
  <p class="muted">${b.owned?'Уже в вашей библиотеке':!b.price?'Бесплатная книга':staff()?'Для покупки перейдите в аккаунт читателя.':'Первая глава доступна бесплатно'} · Чтение в браузере · ${b.chapters.length} гл.</p>
  ${S.me&&!staff()&&!b.hidden?btn('desk','Сообщить о проблеме','text','MessageSquare','report:'+id):''}
  ${!S.me?btn('desk','Сообщить о нарушении прав','text','MessageSquare','guestreport:'+id):''}
+ ${demandCards(b)}
  <h3>Содержание</h3>${b.chapters.map((t,i)=>link('read/'+id+'/'+i,'<span>'+String(i+1).padStart(2,'0')+'</span>'+esc(t)+icon(i&&!full(b)?'LockKeyhole':'ChevronRight',17),'chapter')).join('')}
  </div></div>${await discussion(b)}${block('Вам может понравиться',listed().filter(x=>x.id!=id).sort((x,y)=>Number(y.genre===b.genre)-Number(x.genre===b.genre)).slice(0,6),'catalog')}`
 }

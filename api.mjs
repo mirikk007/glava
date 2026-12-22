@@ -1,3 +1,4 @@
+import {demand,demandState} from './demand.mjs'
 import {analytics,channelName} from './analytics.mjs'
 import {checkDeadlines,publishSerial,reserve,serialAction,serialDraft,serialState,validateSerial} from './serials.mjs'
 import {promotionAction,promotionState,quote} from './promotions.mjs'
@@ -69,7 +70,7 @@ export function makeAPI(db,{demo=false}={}){
     result.balance=balance(uid);result.available=Math.max(0,available(uid));result.reserve=reserve(db,uid)
     result.payouts=all('SELECT * FROM payouts WHERE owner=? ORDER BY id DESC',uid)
    }
-   return serialState(ctx,promotionState(ctx,decorate(ctx,extendState(ctx,result))))
+   return demandState(ctx,serialState(ctx,promotionState(ctx,decorate(ctx,extendState(ctx,result)))))
   }
   if(action==='discussion')return community(ctx)
   if(action==='read'){
@@ -81,7 +82,7 @@ export function makeAPI(db,{demo=false}={}){
    return {...data.chapters[i],full}
   }
   check(u,'Войдите в аккаунт',401)
-  const handled=analytics(ctx)??serialAction(ctx)??promotionAction(ctx)??community(ctx)??manageAccess(ctx)??operations(ctx)
+  const handled=demand(ctx)??analytics(ctx)??serialAction(ctx)??promotionAction(ctx)??community(ctx)??manageAccess(ctx)??operations(ctx)
   if(handled!==undefined)return handled
   if(['profile','ticket','refund','bookmark','pin','progress','become'].includes(action))requireRight('personal.use')
   if(action==='profile'){
