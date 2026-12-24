@@ -21,10 +21,20 @@ export function scanPages(source,chapters){
  })
 }
 export const previewCount=data=>Math.floor(data.chapters.length/10)
+export function excerpt(text,limit){
+ const chars=Array.from(text)
+ if(chars.length<=limit)return text.trim()
+ let part=chars.slice(0,limit).join('').trimEnd()
+ const word=/[\p{L}\p{M}\p{N}'’‐‑-]/u
+ if(!/\s/u.test(chars[limit-1])&&word.test(chars[limit])&&word.test(chars[limit-1])){
+  part=part.replace(/[\p{L}\p{M}\p{N}'’‐‑-]+$/u,'').trimEnd()
+ }
+ if(!part)return ''
+ return /[.!?…»”]$/u.test(part)?part:part.replace(/[,;:–—]+$/u,'').trimEnd()+'…'
+}
 export function previewText(data){
  const text=data.chapters.map(c=>c.text).join('\n\n')
- const chars=Array.from(text)
- return chars.slice(0,Math.floor(chars.length/10)).join('')
+ return excerpt(text,Math.floor(Array.from(text).length/10))
 }
 export function cartAction(ctx){
  const {action,id,uid,run,book,owns,visible,requireRight}=ctx

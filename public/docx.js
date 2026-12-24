@@ -1,7 +1,8 @@
+import {t as tr} from './locale.js'
 // Read only the main story of a DOCX in the browser. Never resolve external resources.
-const ensure=(ok,message='Файл DOCX повреждён или использует неподдерживаемый формат')=>{if(!ok)throw Error(message)}
+const ensure=(ok,message=tr("Файл DOCX повреждён или использует неподдерживаемый формат"))=>{if(!ok)throw Error(message)}
 async function mainPart(file){
- ensure(file.size<=25*1024*1024,'DOCX должен быть не больше 25 МБ')
+ ensure(file.size<=25*1024*1024,tr("DOCX должен быть не больше 25 МБ"))
  const bytes=new Uint8Array(await file.arrayBuffer()),view=new DataView(bytes.buffer)
  const u16=i=>view.getUint16(i,true),u32=i=>view.getUint32(i,true)
  let end=bytes.length-22
@@ -17,7 +18,7 @@ async function mainPart(file){
    ensure(start===undefined&&u32(local)===0x04034b50&&!(u16(offset+8)&1))
    start=local+30+u16(local+26)+u16(local+28)
    size=u32(offset+20);unpacked=u32(offset+24);format=u16(offset+10)
-   ensure(start+size<=bytes.length&&unpacked<=12*1024*1024,'Текстовый блок DOCX превышает лимит или повреждён')
+   ensure(start+size<=bytes.length&&unpacked<=12*1024*1024,tr("Текстовый блок DOCX превышает лимит или повреждён"))
   }
   offset+=46+len+u16(offset+30)+u16(offset+32)
  }
@@ -30,7 +31,7 @@ async function mainPart(file){
  for(;;){
   const {done,value}=await reader.read()
   if(done)break
-  if(value.length+n>unpacked){await reader.cancel();throw Error('Размер текста не совпадает с данными DOCX')}
+  if(value.length+n>unpacked){await reader.cancel();throw Error(tr("Размер текста не совпадает с данными DOCX"))}
   out.set(value,n);n+=value.length
  }
  ensure(n===unpacked)
@@ -53,10 +54,10 @@ export async function importDocx(file){
    current={title:text,text:''};chapters.push(current)
    continue
   }
-  if(!current){current={title:'Начало',text:''};chapters.push(current)}
+  if(!current){current={title:tr("Начало"),text:''};chapters.push(current)}
   current.text+=(current.text?'\n':'')+text
-  ensure(current.text.length<=300000,'Одна глава длиннее 300 000 символов. Разделите текст заголовками первого уровня.')
+  ensure(current.text.length<=300000,tr("Одна глава длиннее 300 000 символов. Разделите текст заголовками первого уровня."))
  }
- ensure(chapters.length&&chapters.length<=100,'Ожидается от 1 до 100 глав с текстом')
+ ensure(chapters.length&&chapters.length<=100,tr("Ожидается от 1 до 100 глав с текстом"))
  return {chapters,images:tags(doc,'drawing').length,notes:tags(doc,'footnoteReference').length}
 }

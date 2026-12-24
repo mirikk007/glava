@@ -1,0 +1,38 @@
+.staff-entry { min-height:100dvh; display:grid; place-items:center; padding:24px; background:#f1f8f7; }
+.staff-entry .staff-card { width:min(100%,420px); padding:28px; border-radius:24px; background:#fff; }
+.staff-entry h1 { font-size:30px; margin:0 0 12px; }
+.postal-offer { margin:20px 0; }
+.postal-offer .secondary { justify-self:start; }
+.postal-prices { margin:0; display:grid; gap:8px; }
+.postal-prices div { display:flex; justify-content:space-between; gap:12px; }
+.postal-prices div:last-child { padding-top:8px; border-top:1px solid var(--line); }
+.postal-prices dd { margin:0; white-space:nowrap; }
+.postal-order { margin-bottom:16px; overflow-wrap:anywhere; }
+.postal-order h3 { margin:.25em 0 0; }
+.postal-actions { flex-wrap:wrap; }
+.postal-edition { padding:12px; border:1px solid var(--line); border-radius:12px; }
+.card-details {
+ position:absolute; left:50%; top:53%; z-index:1; transform:translate(-50%,-50%);
+ display:flex; align-items:center; justify-content:center; gap:6px; border-radius:99px;
+ background:white; color:#075c58; font-weight:650; font-size:14px; min-height:40px;
+ width:max-content; max-width:96%; padding:6px 14px; box-shadow:0 4px 18px #001a2440;
+ opacity:0; pointer-events:none;
+}
+.cover-link { container-type:inline-size }
+@container (width < 138px) {
+ .card-details { padding:4px 8px; font-size:13px; min-height:34px }
+ .card-details svg { display:none }
+}
+.art .cover-link::before { content:""; position:absolute; inset:0; z-index:1; border-radius:var(--radius-cover); background:#06212342; opacity:0; pointer-events:none }
+@media (hover:hover) {
+ .card:hover .card-details {opacity:1;top:50%}
+ .card:hover .cover-link::before {opacity:1}
+ .card:hover .card-details {pointer-events:auto}
+ .card-details:hover {background:var(--accent);color:white}
+ .art .cover-link:hover .cover,.art .cover-link:hover:after {transform:none}
+}
+.card .cover-link:focus-visible .card-details { opacity:1;top:50% }
+.art .flag,.art .card-cart { z-index:2 }
+@media (prefers-reduced-motion:no-preference) {
+ .card-details,.art .cover-link::before {transition:opacity .18s ease,top .2s ease,background .18s ease}
+}

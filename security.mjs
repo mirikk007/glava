@@ -24,7 +24,8 @@ const week=604800000
 export const day=86400000
 export const effective=u=>!u?'guest':u.role==='author'&&u.verified&&(!u.license_until||u.license_until>Date.now())?'seller':u.role
 export const active=u=>u&&!u.blocked&&(!u.until||u.until>Date.now())&&u.role!=='revoked'
-export const publicUser=u=>({id:u.id,name:u.name,email:u.email,bio:u.bio,role:u.role,verified:effective(u)==='seller',license_note:u.license_note,license_until:u.license_until,until:u.until,territory:u.territory,permissions:permissions(effective(u))})
+export const ownerId=({one})=>one('SELECT user FROM platform_owner WHERE slot=1')?.user
+export const publicUser=(u,superadmin=false)=>({superadmin,id:u.id,name:u.name,email:u.email,bio:u.bio,role:u.role,verified:effective(u)==='seller',license_note:u.license_note,license_until:u.license_until,until:u.until,territory:u.territory,permissions:permissions(effective(u),superadmin)})
 
 function issue({run},id){
  const code=random()
@@ -44,18 +45,32 @@ export function bootstrap(db){
  return codes
  })
 }
+export function portalAllows(ctx,user){
+ if(!user)return false
+ if(ctx.portal==='super')return user.role==='admin'&&user.id===ownerId(ctx)
+ if(ctx.portal==='staff')return isStaff(user.role)&&user.id!==ownerId(ctx)
+ if(ctx.portal==='author')return user.role==='author'
+ if(ctx.portal==='reader'||ctx.portal==='shop')return user.role==='reader'
+ return !ctx.adminOnly||isStaff(user.role)
+}
 export function authentication(ctx){
  const {action,p,one,run,token,cookie,demo,id}=ctx
  function auth(user){
   check(active(user),'Вход недоступен')
+  check(portalAllows(ctx,user),'Этот аккаунт использует другой кабинет')
   run('DELETE FROM sessions WHERE token=? OR expires<=?',token,Date.now())
   const value=random(),ttl=isStaff(user.role)?8*3600000:week
-  run('INSERT INTO sessions(token,user,expires,created) VALUES(?,?,?,?)',value,user.id,Date.now()+ttl,Date.now())
-  cookie(value,ttl/1000)
+  run('INSERT INTO sessions(token,user,expires,created) VALUES(?,?,?,?)',ctx.sessionPrefix+value,user.id,Date.now()+ttl,Date.now())
+  cookie(value,action==='login'&&p.remember===false?null:ttl/1000)
   if(isStaff(user.role))run("INSERT INTO audit(actor,actor_role,event,category) VALUES(?,?,'Вход сотрудника','access')",user.id,user.role)
-  return publicUser(user)
+  return publicUser(user,user.role==='admin'&&ownerId(ctx)===user.id)
  }
- if(action==='logout'){run('DELETE FROM sessions WHERE token=?',token);cookie('');return {}}
+ if(action==='logout'){
+  if(ctx.adminOnly&&ctx.u)ctx.audit('Выход сотрудника','access')
+  run('DELETE FROM sessions WHERE token=?',token)
+  cookie('')
+  return {}
+ }
  if(action==='demo'){
   check(demo,'Демо-вход доступен только в изолированной версии')
   return auth(one('SELECT users.* FROM users JOIN demos ON demos.user=users.id WHERE id=? AND pass IS NULL',id))
@@ -65,6 +80,10 @@ export function authentication(ctx){
  if(action==='enroll'||action==='activate'){
   invite=one("SELECT * FROM appointments WHERE code=? AND state='invited'",digest(str(p.code)))
   check(invite&&invite.expires>Date.now()&&(!invite.until||invite.until>Date.now()),'Приглашение истекло или недействительно')
+  const ownerInvite=invite.role==='admin'&&invite.issuer===null&&!ownerId(ctx)&&invite.reason==='Первый администратор'
+  if(ctx.portal==='super')check(ownerInvite,'Требуется первичное приглашение суперадмина')
+  if(ctx.portal==='staff')check(!ownerInvite,'Откройте кабинет суперадмина')
+  if(['reader','shop','author'].includes(ctx.portal))check(false,'Приглашения принимаются в служебном кабинете')
   if(action==='enroll')return {secret:invite.seed,role:invite.role}
  }
  const email=str(p.email,180).toLowerCase(),pass=p.password
@@ -72,19 +91,23 @@ export function authentication(ctx){
  let user=one('SELECT * FROM users WHERE email=?',email)
  if(action==='login'){
   const [salt,hash]=(user?.pass||':').split(':')
-  check(user&&timingSafeEqual(Buffer.from(hash,'hex'),scryptSync(pass,salt,64)),'Почта или пароль не подходят')
-  if(isStaff(user.role)){
+  check(user&&hash?.length===128&&timingSafeEqual(Buffer.from(hash,'hex'),scryptSync(pass,salt,64)),'Почта или пароль не подходят')
+  check(portalAllows(ctx,user),'Этот аккаунт использует другой кабинет')
+  if(isStaff(user.role)&&ctx.portal!=='staff'){
    check(user.otp)
    const step=verify(user.otp,p.otp,user.last_step)
    run('UPDATE users SET last_step=? WHERE id=?',step,user.id)
   }
  }else{
+  if(action==='register'&&p.confirmation!==undefined)valid(p.confirmation===pass,'Пароли не совпадают')
   valid(!user&&str(p.name),'Введите имя или используйте другой адрес')
   const salt=random(),step=invite?verify(invite.seed,p.otp):-1
-  const uid=run('INSERT INTO users(name,email,pass,role,otp,last_step,until) VALUES(?,?,?,?,?,?,?)',str(p.name),email,salt+':'+scryptSync(pass,salt,64).toString('hex'),invite?invite.role:p.author?'author':'reader',invite?.seed||null,step,invite?.until||null).lastInsertRowid
+  const uid=run('INSERT INTO users(name,email,pass,role,otp,last_step,until) VALUES(?,?,?,?,?,?,?)',str(p.name),email,salt+':'+scryptSync(pass,salt,64).toString('hex'),invite?invite.role:ctx.portal?ctx.portal==='author'?'author':'reader':p.author?'author':'reader',invite?.seed||null,step,invite?.until||null).lastInsertRowid
+  if(!invite&&ctx.portal==='author')run('UPDATE users SET bio=? WHERE id=?',ctx.authorBio(p.bio),uid)
   user=one('SELECT * FROM users WHERE id=?',uid)
   if(invite){
    run('INSERT INTO workforce VALUES(?)',uid)
+   if(invite.role==='admin'&&invite.issuer===null&&(!ctx.portal||ctx.portal==='super'))run('INSERT OR IGNORE INTO platform_owner VALUES(1,?)',uid)
    run("UPDATE appointments SET state='active',target=?,code=NULL,seed=NULL WHERE id=?",uid,invite.id)
    run("INSERT INTO audit(actor,actor_role,event,category) VALUES(?,?,?,'access')",uid,user.role,'Принято приглашение №'+invite.id)
   }
@@ -104,6 +127,7 @@ export function manageAccess(ctx){
  }
  function protect(user){
   check(user&&user.id!==uid,'Нельзя менять собственный доступ')
+  check(user.id!==ownerId(ctx),'Доступ суперадмина нельзя менять через назначения')
   if(user.role==='admin'&&active(user)){
    const count=all("SELECT * FROM users JOIN workforce ON workforce.user=users.id WHERE role='admin'").filter(active).length
    check(count>2,'Оставьте минимум двух действующих администраторов')
@@ -115,11 +139,14 @@ export function manageAccess(ctx){
   check(!target.blocked&&target.id!==row.issuer)
   run("UPDATE appointments SET state='replaced' WHERE target=? AND state='active'",target.id)
   run('UPDATE users SET role=?,until=? WHERE id=?',row.role,row.until,target.id)
+  run('DELETE FROM staff_permissions WHERE user=?',target.id)
   run("UPDATE appointments SET state='active' WHERE id=?",row.id)
   revoke(target.id)
  }
  if(action==='grant'){
-  requireRight(id?'role.assign':'role.invite');reasonRequired()
+  requireRight(id?'role.assign':'role.invite')
+  check(ctx.superadmin,'Приглашения и назначения создаёт суперадмин')
+  reasonRequired()
   valid(isStaff(p.role),'Выберите роль сотрудника')
   const target=id?one('SELECT * FROM users JOIN workforce ON workforce.user=users.id WHERE id=?',id):null
   if(id){
@@ -162,7 +189,10 @@ export function manageAccess(ctx){
   reasonRequired()
   const person=one('SELECT * FROM users WHERE id=?',id)
   check(person&&uid!==id)
-  if(action==='endsessions')run('DELETE FROM sessions WHERE user=?',id)
+  if(action==='endsessions'){
+   check(id!==ownerId(ctx),'Доступ суперадмина нельзя менять через назначения')
+   run('DELETE FROM sessions WHERE user=?',id)
+  }
   else{
    protect(person)
    if(action==='revoke'){

@@ -63,6 +63,8 @@ export function seedDemo({run,one,tx}){
   run('INSERT INTO demos VALUES(?,?)',id,alias)
   if(role==='author')run("INSERT INTO cases(kind,reporter,author,details,created,due) VALUES('license',?,?,?, ?,?)",id,id,'Нина Белова. Собственные тексты и обложки. Территория РФ.',Date.now(),Date.now()+172800000)
  }
+ run(`UPDATE books SET live=json_set(live,'$.physical',json('{"price":85000}')),
+  draft=json_set(draft,'$.physical',json('{"price":85000}')) WHERE id=7 AND live IS NOT NULL`)
  sampleDiscussions({run,one})
  run("INSERT INTO workforce SELECT id FROM users WHERE role NOT IN ('reader','author')")
  run("INSERT INTO tickets(user,message) VALUES(1,'Подскажите, как открыть купленную книгу на другом устройстве? Заказ №1.')")

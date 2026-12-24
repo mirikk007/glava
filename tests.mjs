@@ -1,8 +1,11 @@
 import test from 'node:test'
+import {excerpt} from './editions.mjs'
+import {parseRates} from './rates.mjs'
 import {analyzeEdition} from './ai-review.mjs'
 import assert from 'node:assert/strict'
 import { openDatabase } from './database.mjs'
 import { makeAPI } from './api.mjs'
+import { migrateSettlement, sumPerLegacyRuble } from './settlement.mjs'
 
 function setup(t){
  const db=openDatabase(':memory:')
@@ -122,7 +125,7 @@ test('Все 12 ролей и статусов. Сервер отдаёт тол
   const ops=client(d.id),state=ops('state')
   for(const k of keys)assert.equal(k in state,!!sections[d.role]?.includes(k),d.role+'/'+k)
   if(staffRoles.includes(d.role)){
-   assert.deepEqual(state.me.permissions,permissions(d.role))
+   assert.deepEqual(state.me.permissions,permissions(d.role,state.me.superadmin))
    forbidden(()=>ops('purchase',purchase))
    forbidden(()=>ops('ticket',{message:'demo'}))
    forbidden(()=>ops('profile',{name:'Другое имя'}))
@@ -194,7 +197,9 @@ test('Тестовая база изолирована. Без демо треб
  assert.equal(totp('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',1),'287082')
  forbidden(()=>call('activate',data))
  const otp=totp(secret,Math.floor(Date.now()/30000))
- assert.equal(call('activate',{...data,otp}).role,'admin')
+ const firstAdmin=call('activate',{...data,otp})
+ assert.equal(firstAdmin.role,'admin')
+ assert.equal(firstAdmin.superadmin,true)
  forbidden(()=>call('enroll',{code}))
  call('logout')
  forbidden(()=>call('login',data))
@@ -229,8 +234,10 @@ test('Поддержка не раскрывает внутренние заме
 test('Подборки, остановка продаж и сохранение купленного доступа',t=>{
  const {editor,guest,reader,admin}=setup(t)
  const p={kind:'shelf',books:[7],start:1,end:0,priority:10,label:'Полка'}
- editor('display',p)
+ const {id}=editor('display',{...p,description:'Книги о море и путешествиях.'})
+ assert.equal(guest('state').displays[0].id,id)
  assert.equal(guest('state').displays[0].books[0],7)
+ assert.equal(guest('state').displays[0].description,'Книги о море и путешествиях.')
  editor('visibility',{id:7})
  assert.equal(guest('state').displays[0].books.length,0)
  editor('visibility',{id:7})
@@ -265,14 +272,14 @@ test('Один голос на книгу, обновление, провере�
  const input={id:7,score:2,body:'Первое впечатление'}
  for(const f of [author,admin])forbidden(()=>f('rate',input))
  assert.throws(()=>guest('rate',input),{status:401})
+ forbidden(()=>reader('rate',input))
+ reader('purchase',purchase)
  for(const score of [0,6,2.5,'4'])assert.throws(()=>reader('rate',{...input,score}))
  const get=()=>reader('state').books.find(b=>b.id===7)
  const before=get().votes
  const {id}=reader('rate',input)
  assert.equal(get().votes,before+1)
  assert.throws(()=>reader('rate',input))
- assert.equal(reader('discussion',{id:7}).mine.verified,0)
- reader('purchase',purchase)
  assert.equal(reader('discussion',{id:7}).mine.verified,1)
  reader('rate',{...input,score:4,post:id,revision:1})
  assert.equal(get().votes,before+1)
@@ -299,11 +306,14 @@ test('Закрытые главы, ответы, привязка к книге 
  reader('refund',{id:order,reason:'Тест'})
  for(const f of [finance,controller])f('settle',{type:'refund',id:order})
  forbidden(()=>reader('discussion',data))
- assert.equal(reader('discussion',{id:7}).mine.verified,0)
+ assert.equal(reader('discussion',{id:7}).mine,null)
+ assert.equal(reader('discussion',{id:7}).canRate,false)
+ forbidden(()=>reader('rate',{id:7,score:5,body:'После возврата'}))
  forbidden(()=>reader('flagpost',{id:reply.id,revision:1,reason:'Жалоба'}))
 })
 test('Модерация отзыва и апелляция автором сообщения другому модератору',t=>{
  const {reader,author,moderator,client}=setup(t),second=client(21)
+ reader('purchase',purchase)
  const post=reader('rate',{id:7,score:5,body:'Текст оценки'})
  const count=()=>reader('state').books.find(b=>b.id===7).votes
  const n=count()
@@ -374,6 +384,7 @@ test('Без демо нет подставных оценок, подписки
  client('register',login)
  const book=()=>client('state').books.find(b=>b.id===7)
  assert.equal(book().votes,0)
+ client('purchase',purchase)
  client('rate',{id:7,score:3,body:''})
  client('follow',{id:2,books:false,chapters:true})
  client('logout');client('login',login)
@@ -779,7 +790,8 @@ test('Фрагмент платной книги, приватная корзи�
  assert.equal(author('draft',{id}).ai,undefined)
  assert.equal(moderator('draft',{id}).ai.state,'allow')
  moderator('review',{id,version,mode:'ai'})
- assert.equal(guest('read',{id,chapter:0}).text,'А'.repeat(10))
+ assert.deepEqual(guest('read',{id,chapter:0,accessOnly:true}),{full:false,reader:0})
+ assert.equal(guest('read',{id,chapter:0}).text,'')
  assert.throws(()=>guest('read',{id,chapter:1}),{status:402})
  assert.throws(()=>guest('cartadd',{id}),{status:401})
  reader('cartadd',{id})
@@ -788,6 +800,7 @@ test('Фрагмент платной книги, приватная корзи�
  assert.deepEqual(author('state').cart,[])
  reader('purchase',{id,price,title})
  assert.deepEqual(reader('state').cart,[])
+ assert.deepEqual(reader('read',{id,chapter:1,accessOnly:true}),{full:true,reader:1})
  assert.equal(reader('read',{id,chapter:1}).text,'Б'.repeat(8))
 })
 
@@ -876,4 +889,502 @@ test('Истёкшее и отменённое оформление не отк�
  assert.equal(reader('checkoutlist')[0].state,'cancelled')
  assert.throws(()=>reader('cartpay',{...second,test:true}),{status:409})
  assert.throws(()=>reader('read',{id:7,chapter:1}),{status:402})
+})
+
+test('Привилегии: подтверждённые продажи, права автора, повтор оплаты и срок',t=>{
+ const {db,guest,author,reader}=setup(t)
+ const id=7
+ const buy={id,kind:'hit',amount:14900,test:true,request:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'}
+ assert.throws(()=>guest('privilegebuy',buy),{status:401})
+ assert.throws(()=>reader('privilegebuy',buy),{status:403})
+ assert.throws(()=>author('privilegebuy',{...buy,id:1}),{status:403})
+ assert.throws(()=>author('privilegebuy',buy),{status:409})
+ for(let i=0;i<10;i++){
+  const user=db.run("INSERT INTO users(name,role) VALUES(?,'reader')",'Читатель '+i).lastInsertRowid
+  db.run("INSERT INTO orders(user,book,title,amount,royalty,state) VALUES(?,?,?,34900,0,'paid')",user,id,'Тестовая книга')
+ }
+ assert.throws(()=>author('privilegebuy',{...buy,amount:1}))
+ const hit=author('privilegebuy',buy)
+ assert.deepEqual(author('privilegebuy',buy),hit)
+ assert.throws(()=>author('privilegebuy',{...buy,request:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'}),{status:409})
+ const boost=author('privilegebuy',{...buy,kind:'boost',amount:29900,request:'cccccccc-cccc-4ccc-8ccc-cccccccccccc'})
+ const get=()=>guest('state').books.find(b=>b.id===id)
+ assert.equal(get().hit,true)
+ assert.equal(get().boost,true)
+ assert.equal(author('privilegelist').orders.length,2)
+ assert.equal(guest('state').books.find(b=>b.id===1).privilegeExample,'hit')
+ db.run("UPDATE orders SET state='refunded' WHERE id=(SELECT max(id) FROM orders WHERE book=?)",id)
+ assert.equal(get().hit,false)
+ assert.equal(get().boost,true)
+ db.run("UPDATE book_privileges SET ends=? WHERE id=?",Date.now(),boost.id)
+ assert.equal(get().boost,false)
+})
+
+test('Демозначки привилегий не появляются в обычном режиме',t=>{
+ const db=openDatabase(':memory:')
+ t.after(()=>db.db.close())
+ const state=makeAPI(db)('state',{},'',()=>{})
+ assert.ok(state.books.every(b=>!b.privilegeExample))
+})
+
+test('Курсы учитывают номинал ЦБ и отклоняют неполные данные',()=>{
+ const row=(code,nominal,value)=>`<Valute ID="X"><CharCode>${code}</CharCode><Nominal>${nominal}</Nominal><Value>${value}</Value></Valute>`
+ const usd=row('USD',1,'83,2114'),uzs=row('UZS',10000,'68,6638')
+ assert.deepEqual(parseRates(`<ValCurs Date="22.12.2026">${usd}${uzs}</ValCurs>`),{date:'22.12.2026',USD:83.2114,UZS:68.6638/10000})
+ assert.throws(()=>parseRates(`<ValCurs Date="22.12.2026">${usd}</ValCurs>`))
+})
+
+test('Один суперадмин приглашает сотрудников, второй администратор только согласует назначения',t=>{
+ const {admin,other,reader,guest}=setup(t)
+ assert.equal(admin('state').me.superadmin,true)
+ assert.equal(other('state').me.superadmin,false)
+ for(const right of ['role.invite','role.assign']){
+  assert.ok(admin('state').me.permissions.includes(right))
+  assert.ok(!other('state').me.permissions.includes(right))
+ }
+ assert.equal(reader('state').me.superadmin,false)
+ const request={role:'moderator',minutes:0,reason:'Книжная редакция'}
+ forbidden(()=>other('grant',request))
+ forbidden(()=>reader('grant',request))
+ const invite=admin('grant',request)
+ assert.ok(invite.code)
+ assert.equal(guest('enroll',{code:invite.code}).role,'moderator')
+ forbidden(()=>other('access',{id:3,blocked:true,reason:'Проверка защиты владельца'}))
+ const pending=admin('grant',{...request,role:'finance'})
+ assert.equal(pending.pending,true)
+ const row=admin('state').appointments.find(a=>a.role==='finance')
+ const approved=other('confirmgrant',{id:row.id})
+ assert.ok(approved.code)
+})
+
+test('Короткое превью сохраняет целые слова и обозначает продолжение',()=>{
+ assert.equal(excerpt('Паром ушёл в семь. Затем стемнело.',23),'Паром ушёл в семь.')
+ assert.equal(excerpt('Паром ушёл к маяку до темноты',17),'Паром ушёл к…')
+ assert.equal(excerpt('Законченная фраза.',100),'Законченная фраза.')
+ assert.equal(excerpt('Длинноеслово',4),'')
+})
+
+test('Корзина применяет код к одной книге, повторяет расчёт и проверяет акцию перед оплатой',t=>{
+ const {reader,author}=setup(t)
+ const expires=Date.now()+86400000
+ author('createpromo',{id:7,percent:20,budget:90000,expires,code:'BOOK20'})
+ const automatic=author('createpromo',{id:7,percent:10,budget:90000,expires})
+ assert.equal(reader('state').books.find(b=>b.id===7).salePrice,31410)
+ reader('cartadd',{id:7})
+ reader('cartadd',{id:2})
+ assert.throws(()=>reader('cartquote',{items:[2],code:'BOOK20'}),{status:409})
+ const p={items:[2,7],code:'book20'}
+ const quote=reader('cartquote',p)
+ assert.deepEqual(quote.items.map(x=>x.discount),[0,6980])
+ assert.equal(reader('cartquote',p).id,quote.id)
+ author('stoppromo',{id:automatic.id})
+ assert.equal(reader('state').books.find(b=>b.id===7).salePrice,undefined)
+ const paid=reader('cartpay',{id:quote.id,total:quote.total,test:true})
+ assert.equal(paid.state,'paid')
+ assert.equal(paid.orders.length,2)
+})
+
+test('Остановленный промокод не позволяет оплатить старый расчёт',t=>{
+ const {reader,author}=setup(t)
+ const offer=author('createpromo',{id:7,percent:20,budget:90000,expires:Date.now()+86400000,code:'STOP20'})
+ reader('cartadd',{id:7})
+ const quote=reader('cartquote',{items:[7],code:'STOP20'})
+ author('stoppromo',{id:offer.id})
+ assert.throws(()=>reader('cartpay',{id:quote.id,total:quote.total,test:true}),{status:409})
+ assert.equal(reader('checkoutview',quote).state,'pending')
+ assert.deepEqual(reader('state').cart,[7])
+})
+
+test('Регистрация проверяет повтор пароля, а почта без пароля даёт обычную ошибку входа',t=>{
+ const {guest,reader,db}=setup(t)
+ const data={name:'Тест',email:'repeat@example.invalid',password:'demo-pass'}
+ assert.throws(()=>guest('register',{...data,confirmation:'other-pass'}),{status:400})
+ assert.ok(guest('register',{...data,confirmation:data.password}).id)
+ const id=reader('state').me.id
+ db.run('UPDATE users SET email=? WHERE id=?','not-active@example.invalid',id)
+ assert.throws(()=>guest('login',{...data,email:'not-active@example.invalid'}),{status:403})
+})
+
+test('Отдельный сервер сотрудников изолирует сессии витрины и завершает вход',t=>{
+ const db=openDatabase(':memory:')
+ t.after(()=>db.db.close())
+ const admin=makeAPI(db,{adminOnly:true})
+ const store=makeAPI(db)
+ let session=''
+ const call=(action,p={})=>admin(action,p,session,v=>session=v)
+ assert.equal(call('state').me,null)
+ assert.equal(call('state').users,undefined)
+ assert.throws(()=>call('setting',{}),{status:401})
+ forbidden(()=>call('register',{}))
+ forbidden(()=>call('demo',{id:3}))
+ const credentials={email:'admin-panel@example.invalid',password:'panel-test-password'}
+ const code=bootstrap(db)[0].split(' — ')[1]
+ const secret=call('enroll',{code}).secret
+ const now=Math.floor(Date.now()/30000)
+ call('activate',{...credentials,name:'Проверка',code,otp:totp(secret,now-1)})
+ assert.equal(call('state').me.superadmin,true)
+ const previous=session
+ call('logout')
+ assert.equal(admin('state',{},previous,()=>{}).me,null)
+ forbidden(()=>call('login',{...credentials,otp:'invalid'}))
+ call('login',{...credentials,otp:totp(secret,Math.floor(Date.now()/30000))})
+ assert.ok(call('state').users.length)
+ assert.equal(store('state',{},session,()=>{}).me,null)
+ const customer={email:'shop-only@example.invalid',password:'shop-only-password'}
+ let customerToken
+ store('register',{...customer,name:'Читатель'},'',v=>customerToken=v)
+ forbidden(()=>call('login',customer))
+ assert.equal(admin('state',{},customerToken,()=>{}).me,null)
+ call('logout')
+ assert.equal(store('state',{},customerToken,()=>{}).me.role,'reader')
+})
+
+test('Реклама книги: бесплатная публикация, тестовая оплата и независимые показатели продаж',t=>{
+ const {db,author,guest,reader}=setup(t)
+ const id=7
+ db.run("UPDATE books SET live=json_set(live,'$.price',0) WHERE id=?",id)
+ const request={id,amount:14900,kind:'sponsored',test:true,request:crypto.randomUUID()}
+ assert.equal(author('privilegelist').books[0].eligible,true)
+ assert.throws(()=>reader('privilegebuy',request),{status:403})
+ assert.throws(()=>author('privilegebuy',{...request,amount:0}))
+ assert.throws(()=>author('privilegebuy',{...request,test:false}))
+ const order=author('privilegebuy',request)
+ assert.deepEqual(author('privilegebuy',request),order)
+ assert.throws(()=>author('privilegebuy',{...request,request:crypto.randomUUID()}),{status:409})
+ const show=()=>guest('state').books.find(b=>b.id===id)
+ assert.equal(show().hit,false)
+ assert.equal(show().paidHit,true)
+ assert.equal(author('privilegelist').books[0].sales,0)
+ db.run('UPDATE book_privileges SET ends=? WHERE id=?',Date.now(),order.id)
+ assert.equal(show().paidHit,false)
+})
+
+test('Баннер: оформление сотрудником, отдельные сессии, начало срока и возврат',t=>{
+ const {db,author,guest,reader,other,editor}=setup(t)
+ const api=makeAPI(db,{adminOnly:true,demo:true})
+ let token=''
+ const admin=(action,p={})=>api(action,p,token,v=>token=v)
+ admin('demo',{id:3})
+ const order={id:7,kind:'banner',amount:69900,request:crypto.randomUUID(),test:true}
+ const {id}=author('privilegebuy',order)
+ assert.deepEqual(author('privilegebuy',order),{id})
+ assert.throws(()=>author('privilegebuy',{...order,request:crypto.randomUUID()}),{status:409})
+ assert.deepEqual(guest('state').banners,[])
+ assert.equal(author('privilegelist').orders[0].started,0)
+ for(const call of [reader,other,author])assert.throws(()=>call('bannerqueue'),{status:403})
+ assert.equal(admin('bannerqueue')[0].state,'pending')
+ const ad={id,decision:'publish',caption:'Тайна старого маяка',photo:'woman'}
+ assert.throws(()=>author('bannerdecide',ad),{status:403})
+ assert.throws(()=>editor('bannerdecide',{...ad,image:'data:image/jpeg;base64,/9j/AAD/2Q=='}))
+ assert.throws(()=>editor('bannerdecide',{...ad,photo:'bad'}))
+ db.run('UPDATE books SET hidden=1 WHERE id=7')
+ assert.throws(()=>admin('bannerdecide',ad),{status:409})
+ db.run('UPDATE books SET hidden=0 WHERE id=7')
+ admin('bannerdecide',ad)
+ assert.throws(()=>admin('bannerdecide',ad),{status:409})
+ assert.equal(guest('state').banners[0].caption,ad.caption)
+ const paid=author('privilegelist').orders[0]
+ assert.equal(paid.ends-paid.started,7*86400000)
+ assert.equal(paid.state,'active')
+ const refund={id,decision:'refund',reason:'Ошибка размещения'}
+ assert.throws(()=>reader('bannerdecide',refund),{status:403})
+ editor('bannerdecide',refund)
+ assert.equal(guest('state').banners.length,0)
+ assert.equal(author('privilegelist').orders[0].state,'refunded')
+ assert.throws(()=>admin('bannerdecide',refund),{status:409})
+ const again=author('privilegebuy',{...order,request:crypto.randomUUID()})
+ admin('bannerdecide',{...ad,id:again.id})
+ db.run('UPDATE book_privileges SET ends=? WHERE id=?',Date.now(),again.id)
+ assert.deepEqual(guest('state').banners,[])
+})
+
+test('Счётчик читателей не зависит от подписки и считает один аккаунт на автора',t=>{
+ const {guest,author,reader}=setup(t)
+ const stats=()=>guest('state').books.find(b=>b.id===7)
+ assert.equal(stats().readers,0)
+ reader('follow',{id:2,books:true,chapters:true})
+ reader('bookmark',{id:7})
+ author('progress',{id:7,chapter:0,position:0})
+ assert.equal(author('state').followers,1)
+ assert.equal(author('state').readers,0)
+ reader('progress',{id:7,chapter:0,position:0})
+ reader('progress',{id:7,chapter:0,position:0})
+ assert.equal(author('state').readers,1)
+ assert.equal(stats().readers,1)
+ for(const id of [2,9])reader('progress',{id,chapter:0,position:0})
+ const sameAuthor=guest('state').books.filter(b=>b.owner===6)
+ assert.deepEqual(sameAuthor.map(b=>b.readers),[1,1])
+ author('progress',{id:2,chapter:0,position:0})
+ assert.equal(guest('state').books.find(b=>b.id===9).readers,2)
+})
+
+test('Ознакомительная сцена «Леса» завершается предложением в пределах 10%',t=>{
+ const {guest,reader}=setup(t)
+ const sample=guest('read',{id:1,chapter:0})
+ const full=[0,1].map(chapter=>reader('read',{id:1,chapter}).text).join('\n\n')
+ assert.equal(sample.full,false)
+ assert.ok(Array.from(sample.text).length<=Array.from(full).length/10)
+ assert.match(sample.text,/накрывала на двоих\.$/)
+ assert.ok(full.startsWith(sample.text))
+})
+
+test('Почтовый заказ хранит цену и проходит подтверждение только у своего покупателя',t=>{
+ const {reader,author,client,guest}=setup(t)
+ const other=client()
+ other('register',{name:'Другой читатель',email:'other-postal@example.test',password:'test-password'})
+ const data={id:7,total:115000,request:'postal-order-test-01',recipient:'Тестовый Читатель',phone:'+998 90 123 45 67',address:'100000, Ташкент, тестовый адрес'}
+ assert.throws(()=>guest('postalcreate',data),{status:401})
+ assert.throws(()=>reader('postalcreate',{...data,total:1}),{status:409})
+ const {id}=reader('postalcreate',data)
+ assert.equal(reader('postalcreate',data).id,id)
+ assert.equal(reader('postallist').length,1)
+ assert.equal(other('postallist').length,0)
+ const active=()=>reader('postallist')[0]
+ assert.equal(active().postage,30000)
+ assert.equal(active().price,85000)
+ assert.equal(author('postallist',{seller:true})[0].state,'requested')
+ const step=(client,step,data={})=>client('postalstep',{id,step,revision:active().revision,...data})
+ assert.throws(()=>step(other,'accept'),{status:404})
+ assert.throws(()=>step(reader,'accept'),{status:403})
+ step(author,'accept')
+ assert.throws(()=>step(author,'ship'),{status:400})
+ step(author,'ship',{tracking:'UZ123456789'})
+ step(author,'arrived')
+ assert.throws(()=>step(author,'received',{received:true,confirmed:true}),{status:403})
+ assert.throws(()=>step(reader,'received',{received:true}),{status:400})
+ step(reader,'missing')
+ assert.equal(active().state,'disputed')
+ step(author,'arrived')
+ const revision=active().revision
+ step(reader,'received',{received:true,confirmed:true})
+ assert.equal(active().state,'closed')
+ assert.throws(()=>step(reader,'received',{revision,received:true,confirmed:true}),{status:409})
+ assert.equal(reader('state').orders.some(o=>o.book===7),false)
+ assert.throws(()=>reader('read',{id:7,chapter:1}),{status:402})
+})
+
+test('Локальные кабинеты проверяют назначение, роль и пространство сессии',t=>{
+ const db=openDatabase(':memory:')
+ t.after(()=>db.db.close())
+ const station=portal=>makeAPI(db,{demo:true,portal,adminOnly:['staff','super'].includes(portal)})
+ const shop=station('shop'),reader=station('reader'),author=station('author'),staff=station('staff'),superuser=station('super')
+ let key=''
+ const cookie=value=>{key=value}
+ shop('demo',{id:1},'',cookie)
+ const shopKey=key
+ assert.equal(reader('state',{},shopKey,cookie).me,null)
+ assert.throws(()=>shop('demo',{id:3},'',cookie),{status:403})
+ assert.throws(()=>staff('demo',{id:3},'',cookie),{status:403})
+ const adminId=db.one("SELECT id FROM users WHERE name='Михаил Грин'").id
+ assert.throws(()=>superuser('demo',{id:adminId},'',cookie),{status:403})
+ assert.equal(staff('demo',{id:adminId},'',cookie).superadmin,false)
+ assert.equal(superuser('demo',{id:3},'',cookie).superadmin,true)
+ const account={name:'Новый автор',email:'portal-author@example.test',password:'test-password',confirmation:'test-password',bio:'Пишу о людях, городах и книгах. '.repeat(6)}
+ assert.equal(author('register',account,'',cookie).role,'author')
+ assert.throws(()=>reader('login',account,'',cookie),{status:403})
+ author('logout',{},key,cookie)
+ assert.equal(shop('state',{},shopKey,cookie).me.id,1)
+})
+
+test('Доступность печатной книги меняется после публикации, действующий заказ сохраняется',t=>{
+ const {reader,author,moderator,guest}=setup(t)
+ const order=reader('postalcreate',{id:7,total:115000,request:'previous-order-physical',recipient:'Тестовый Читатель',phone:'+998901234567',address:'Ташкент, тестовая улица 7'})
+ for(const data of [{physical:false},{physical:true,physicalPrice:99000}]){
+  const draft=author('draft',{id:7})
+  const before=guest('state').books.find(b=>b.id===7).physical
+  const revision=author('save',{...draft,id:7,data:{...draft.data,...data},submit:true,rights:true})
+  assert.deepEqual(guest('state').books.find(b=>b.id===7).physical,before)
+  moderator('claimreview',revision)
+  moderator('review',{...revision,approve:true})
+  assert.deepEqual(guest('state').books.find(b=>b.id===7).physical,data.physical?{price:99000}:null)
+ }
+ assert.equal(reader('postallist').find(item=>item.id===order.id).price,85000)
+})
+
+test('Первичное приглашение открывает кабинет суперадмина, второе открывает служебный',t=>{
+ const db=openDatabase(':memory:')
+ t.after(()=>db.db.close())
+ const [first,second]=bootstrap(db).map(row=>row.split(' — ')[1])
+ const superPortal=makeAPI(db,{adminOnly:true,portal:'super'})
+ const staffPortal=makeAPI(db,{adminOnly:true,portal:'staff'})
+ const cookie=()=>{}
+ const enroll=(service,code)=>service('enroll',{code},'',cookie)
+ assert.throws(()=>enroll(staffPortal,first),{status:403})
+ assert.throws(()=>enroll(superPortal,second),{status:403})
+ for(const [service,code,superadmin] of [[superPortal,first,true],[staffPortal,second,false]]){
+  const {secret}=enroll(service,code)
+  const name=superadmin?'Владелец':'Администратор'
+  const result=service('activate',{code,name,email:superadmin?'owner@example.test':'staff@example.test',password:'one-test-password',otp:totp(secret,Math.floor(Date.now()/30000))},'',cookie)
+  assert.equal(result.superadmin,superadmin)
+  const credentials={email:superadmin?'owner@example.test':'staff@example.test',password:'one-test-password'}
+  if(superadmin)assert.throws(()=>service('login',credentials,'',cookie))
+  else assert.equal(service('login',credentials,'',cookie).id,result.id)
+ }
+})
+
+test('Язык интерфейса сохраняется и не меняет пользовательские данные',async t=>{
+ const saved=new Map([['glava.language','ru']])
+ const store=Object.getOwnPropertyDescriptor(globalThis,'localStorage')
+ const doc=Object.getOwnPropertyDescriptor(globalThis,'document')
+ Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{
+  getItem:key=>saved.get(key)||null,setItem:(key,value)=>saved.set(key,value)
+ }})
+ Object.defineProperty(globalThis,'document',{configurable:true,value:{documentElement:{lang:''}}})
+ t.after(()=>{
+  for(const [key,descriptor] of [['localStorage',store],['document',doc]]){
+   if(descriptor)Object.defineProperty(globalThis,key,descriptor)
+   else delete globalThis[key]
+  }
+ })
+ const {t:translate,setLanguage,htmlText,locale,systemMessage}=await import('./public/locale.js')
+ assert.equal(translate('Почтовый заказ'),'Почтовый заказ')
+ assert.equal(setLanguage('uz'),true)
+ assert.equal(locale(),'uz-Latn-UZ')
+ assert.equal(saved.get('glava.language'),'uz')
+ assert.equal(document.documentElement.lang,'uz')
+ assert.equal(translate('Почтовый заказ'),'Pochta buyurtmasi')
+ assert.equal(systemMessage('Почтовый заказ №5 · Автор принял заказ'),'Pochta buyurtmasi №5 · Muallif buyurtmani qabul qildi')
+ assert.equal(systemMessage('Свет на краю мира'),'Свет на краю мира')
+ assert.equal(htmlText('<b>'), '&lt;b&gt;')
+ assert.equal(setLanguage('ru'),true)
+ assert.equal(locale(),'ru-RU')
+ assert.equal(translate('Почтовый заказ'),'Почтовый заказ')
+})
+
+test('Суперадмин выдаёт права, а персональные и служебные кабинеты изолированы',t=>{
+ const db=openDatabase(':memory:')
+ t.after(()=>db.db.close())
+ const superService=makeAPI(db,{demo:true,adminOnly:true,portal:'super'})
+ const staffService=makeAPI(db,{demo:true,adminOnly:true,portal:'staff'})
+ const readerService=makeAPI(db,{demo:true,portal:'reader'})
+ const authorService=makeAPI(db,{demo:true,portal:'author'})
+ const adminId=db.one("SELECT id FROM users WHERE name='Михаил Грин'").id
+ const logged=(service,id)=>{
+  let token=''
+  service('demo',{id},'',value=>token=value)
+  return (action,data={})=>service(action,data,token,()=>{})
+ }
+ const owner=logged(superService,3),admin=logged(staffService,adminId)
+ const reader=logged(readerService,1),author=logged(authorService,2)
+ assert.ok(admin('stafforders').digital.length)
+ assert.throws(()=>admin('endsessions',{id:3,reason:'Проверка доступа'}),{status:403})
+ assert.equal(owner('staffsession').id,3)
+ owner('grantpermissions',{id:adminId,permissions:['display.schedule']})
+ const scheduling=logged(staffService,adminId)
+ assert.ok(Array.isArray(scheduling('state').schedule))
+ assert.equal(scheduling('state').editions,undefined)
+ assert.throws(()=>scheduling('genre',{label:'Новый жанр'}),{status:403})
+ owner('grantpermissions',{id:adminId,permissions:['directory.read','orders.inspect','manuscript.read','manuscript.edit']})
+ assert.throws(()=>reader('staffbook',{id:7}),{status:403})
+ assert.throws(()=>author('postalcreate',{id:2}),{status:403})
+ assert.throws(()=>logged(staffService,adminId)('grantpermissions',{id:4,permissions:[]}),{status:403})
+ assert.throws(()=>owner('grantpermissions',{id:adminId,permissions:['role.assign']}),{status:400})
+ const rights=owner('grantpermissions',{id:adminId}).permissions
+ owner('grantpermissions',{id:adminId,permissions:rights.filter(key=>key!=='orders.inspect')})
+ assert.throws(()=>scheduling('stafforders'),{status:401})
+ const current=logged(staffService,adminId)
+ assert.throws(()=>current('stafforders'),{status:403})
+ const draft=current('staffbook',{id:7})
+ current('staffbooksave',{id:7,version:draft.version,title:draft.title,description:draft.description,reason:'Проверка редакции',chapters:draft.chapters.map((c,i)=>({...c,text:i?c.text:c.text+' Новая редакция.'}))})
+ assert.match(author('draft',{id:7}).data.chapters[0].text,/Новая редакция/)
+ assert.doesNotMatch(reader('read',{id:7,chapter:0}).text,/Новая редакция/)
+ assert.throws(()=>current('staffbooksave',{id:7,version:draft.version}),{status:409})
+ assert.throws(()=>author('profile',{name:'Автор',bio:'Коротко'}),{status:400})
+ assert.throws(()=>owner('createperson',{name:'Автор',role:'author',email:'new-author@example.test',password:'long-test-password',bio:'Коротко'}),{status:400})
+ assert.ok(owner('createperson',{name:'Читатель',role:'reader',email:'new-reader@example.test',password:'long-test-password'}).id)
+})
+
+test('Редактор отклоняет пустые карточки и неверные тома, сохраняет печать и защищает удаление',t=>{
+ const {author,reader}=setup(t)
+ const data={price:0,chapters:[{title:'Глава 1',text:''}]}
+ assert.throws(()=>author('save',{data}),{status:400})
+ Object.assign(data,{title:'Тест',series:'Серия',physical:'on',physicalPrice:'10000'})
+ for(const volume of [-2,0,1.5,10000,'abc'])assert.throws(()=>author('save',{data:{...data,volume}}),{status:400})
+ const draft=author('save',{data:{...data,volume:1}})
+ assert.equal(author('draft',draft).data.physical.price,10000)
+ assert.throws(()=>reader('deletedraft',draft),{status:403})
+ assert.throws(()=>author('deletedraft',{id:7,version:1}),{status:409})
+ assert.throws(()=>author('deletedraft',{...draft,version:0}),{status:409})
+ author('deletedraft',draft)
+ assert.ok(!author('state').mine.some(b=>b.id===draft.id))
+})
+
+test('Переход на сумы сохраняет историю, завершает старые расчёты корзины и оплачивает новые заказы',t=>{
+ const {db,reader}=setup(t)
+ reader('cartadd',{id:7})
+ const old=reader('cartquote',{items:[7]})
+ const postage=db.one("SELECT json_extract(live,'$.physical.price') price FROM books WHERE id=7").price
+ migrateSettlement(db)
+ migrateSettlement(db)
+ const rate=sumPerLegacyRuble
+ assert.equal(db.one("SELECT amount FROM orders WHERE book=1").amount,34900*rate)
+ assert.equal(db.one("SELECT amount FROM ledger WHERE kind='sale' AND ref=1").amount,24430*rate)
+ assert.equal(db.one("SELECT json_extract(live,'$.physical.price') price FROM books WHERE id=7").price,postage)
+ const service=makeAPI(db,{demo:true})
+ let token=''
+ const buy=(action,data={})=>service(action,data,token,value=>token=value)
+ buy('demo',{id:1})
+ assert.equal(buy('state').currency,'UZS')
+ assert.equal(buy('checkoutview',{id:old.id}).state,'expired')
+ assert.throws(()=>buy('cartpay',{id:old.id,total:old.total,test:true}),{status:409})
+ const cart=buy('cartquote',{items:[7]})
+ assert.equal(cart.total,old.total*rate)
+ const paid=buy('cartpay',{id:cart.id,total:cart.total,test:true})
+ assert.equal(paid.orders[0].amount,cart.total)
+ assert.equal(buy('read',{id:7,chapter:1}).full,true)
+ buy('refund',{id:paid.orders[0].id,reason:'Проверка расчёта в сумах'})
+ const staff=(id)=>{
+  let session=''
+  service('demo',{id},'',value=>session=value)
+  return (action,data)=>service(action,data,session,()=>{})
+ }
+ const refund={type:'refund',id:paid.orders[0].id}
+ staff(4)('settle',refund)
+ staff(16)('settle',refund)
+ const order=db.one('SELECT amount,state,royalty FROM orders WHERE id=?',refund.id)
+ assert.equal(order.amount,cart.total)
+ assert.equal(order.state,'refunded')
+ assert.equal(db.one("SELECT amount FROM ledger WHERE kind='refund' AND ref=?",refund.id).amount,-order.royalty)
+ assert.equal(buy('checkoutview',{id:cart.id}).net,0)
+})
+
+test('Карточка на трёх языках, фрагменты и доступ к переводу после покупки',t=>{
+ const {reader,guest,author,moderator}=setup(t)
+ const {data,version}=author('draft',{id:7})
+ data.localized={uz:{title:'Chiroq',description:'Dengiz'},en:{title:'Light',description:'The sea'}}
+ data.language='ru'
+ const save=()=>author('save',{id:7,data,version,submit:true,rights:true})
+ data.localized.uz.title=' '
+ assert.throws(save,/трёх языках/)
+ data.localized.uz.title='Chiroq'
+ data.chapters[0].translations={en:{title:'One',text:'At sea. '.repeat(40)+'SECRET'}}
+ assert.throws(save,/перевод каждой/)
+ data.chapters[1].translations={en:{title:'Two',text:'SECRET'}}
+ const v=save()
+ moderator('claimreview',v)
+ moderator('review',{...v,approve:true})
+ const b=guest('state').books.find(b=>b.id===7)
+ assert.deepEqual(b.languages,['ru','en'])
+ assert.equal(b.localized.uz.title,'Chiroq')
+ assert.ok(!JSON.stringify(b).includes('SECRET'))
+ const read=(language,chapter=0)=>reader('read',{id:7,chapter,language})
+ assert.throws(()=>read('uz'),/Недоступный/)
+ assert.throws(()=>read('es'),/Недоступный/)
+ assert.throws(()=>read('en',1),{status:402})
+ assert.match(read('en').text,/^At sea/)
+ assert.ok(!read('en').text.includes('SECRET'))
+ reader('purchase',purchase)
+ assert.equal(read('en',1).text,'SECRET')
+ assert.equal(read('ru',1).translations,undefined)
+ assert.equal(read('en',1).key,read('ru',1).key)
+})
+test('Язык оригинала и незаконченный перевод сохраняются в черновике',t=>{
+ const {author}=setup(t)
+ const {data,version}=author('draft',{id:7})
+ data.language='uz'
+ data.chapters[1].translations={ru:{title:'Текст',text:''}}
+ author('save',{id:7,version,data})
+ const draft=author('draft',{id:7}).data
+ assert.equal(draft.language,'uz')
+ assert.equal(draft.chapters[1].translations.ru.title,'Текст')
 })

@@ -1,6 +1,10 @@
 import {check,valid,str,day} from './security.mjs'
 const parse=JSON.parse
 const visiblePosts="d.state='visible' AND u.blocked=0"
+const purchased=`EXISTS(SELECT 1 FROM orders o WHERE o.book=d.book AND o.user=d.user AND o.state!='refunded' AND o.amount>0)`
+const validRating=`(d.score IS NULL OR ${purchased})`
+const canRate=(ctx,b)=>!!(ctx.uid&&b.owner!==ctx.uid&&ctx.can('rating.own')&&ctx.visible(b)&&
+ ctx.one("SELECT id FROM orders WHERE book=? AND user=? AND state!='refunded' AND amount>0",b.id,ctx.uid))
 const countUnread=(ctx)=>ctx.one('SELECT count(*) n FROM notifications WHERE user=? AND seen=0',ctx.uid).n
 const canRead=(ctx,b,key)=>{
  if(!key)return true
@@ -42,17 +46,23 @@ export function decorate(ctx,r){
  const {uid,all,can}=ctx
  const aggregates=new Map(all(`SELECT d.book,round(avg(d.score),1) rating,count(*) votes,
   sum(d.body!='') reviews FROM discussions d JOIN users u ON d.user=u.id
-  WHERE ${visiblePosts} AND d.score IS NOT NULL GROUP BY d.book`).map(a=>[a.book,a]))
+  WHERE ${visiblePosts} AND d.score IS NOT NULL AND ${purchased} GROUP BY d.book`).map(a=>[a.book,a]))
+ // An account with saved reading progress counts once per author, including samples.
+ const readers=new Map(all(`SELECT b.owner,count(DISTINCT s.user) AS n
+  FROM shelf s JOIN books b ON b.id=s.book JOIN users u ON u.id=s.user
+  WHERE s.chapter>=0 AND b.live IS NOT NULL AND s.user<>b.owner AND u.blocked=0
+  GROUP BY b.owner`).map(row=>[row.owner,row.n]))
  const fans=new Map(all('SELECT author,count(*) n FROM follows JOIN users ON users.id=follows.reader WHERE blocked=0 GROUP BY author').map(a=>[a.author,a.n]))
  for(const b of r.books){
   const a=aggregates.get(b.id)
-  Object.assign(b,{rating:a?.rating||0,votes:a?.votes||0,reviews:a?.reviews||0,followers:fans.get(b.owner)||0})
+  Object.assign(b,{rating:a?.rating||0,votes:a?.votes||0,reviews:a?.reviews||0,readers:readers.get(b.owner)||0,followers:fans.get(b.owner)||0})
  }
  if(!can('personal.use'))return r
  r.following=all('SELECT f.author,f.books,f.chapters,f.since,u.name FROM follows f JOIN users u ON u.id=f.author WHERE reader=? ORDER BY since DESC',uid)
  r.unread=countUnread(ctx)
  r.myReviews=all("SELECT id,book,score,body,state,created FROM discussions WHERE user=? AND score IS NOT NULL AND state!='deleted' ORDER BY id DESC",uid)
  if(r.mine){
+  r.readers=readers.get(uid)||0
   r.followers=fans.get(uid)||0
   for(const b of r.mine)Object.assign(b,aggregates.get(b.id)||{rating:null,votes:0,reviews:0})
  }
@@ -61,9 +71,9 @@ export function decorate(ctx,r){
 function discussion(ctx,b,chapter){
  const {all,uid,one}=ctx
  const rows=all(`SELECT d.id,d.user,d.parent,d.score,d.body,d.spoiler,d.created,d.updated,d.revision,u.name,
-  EXISTS(SELECT 1 FROM orders o WHERE o.book=d.book AND o.user=d.user AND o.state!='refunded') verified
+  ${purchased} verified
   FROM discussions d JOIN users u ON u.id=d.user
-  WHERE d.book=? AND d.chapter IS ? AND ${visiblePosts} ORDER BY d.created DESC,d.id DESC`,b.id,chapter)
+  WHERE d.book=? AND d.chapter IS ? AND ${visiblePosts} AND ${validRating} ORDER BY d.created DESC,d.id DESC`,b.id,chapter)
  const counts=[0,0,0,0,0],roots=new Map(),replies=[]
  let mine=null
  for(const {user,...p} of rows){
@@ -78,7 +88,7 @@ function discussion(ctx,b,chapter){
  }
  for(const reply of replies.reverse())roots.get(reply.parent)?.replies.push(reply)
  const held=uid&&chapter===null&&!!one("SELECT id FROM discussions WHERE user=? AND book=? AND score IS NOT NULL AND state='hidden'",uid,b.id)
- return {book:b.id,chapter,rows:[...roots.values()],counts,mine,held:!!held}
+ return {book:b.id,chapter,rows:[...roots.values()],counts,mine,held:!!held,canRate:chapter===null&&canRate(ctx,b)}
 }
 function getPost(ctx,id){
  const post=ctx.one('SELECT d.* FROM discussions d JOIN users u ON u.id=d.user WHERE d.id=? AND '+visiblePosts,id)
@@ -131,7 +141,7 @@ export function community(ctx){
  if(action==='rate'){
   requireRight('rating.own')
   const b=book(id)
-  check(b&&visible(b)&&b.owner!==uid,'Оценивать можно только чужие опубликованные книги')
+  check(b&&canRate(ctx,b),'Оценка доступна после покупки книги')
   valid(Number.isInteger(p.score)&&p.score>=1&&p.score<=5,'Выберите от 1 до 5 звёзд')
   const body=cleanText(p.body,false)
   const existing=one("SELECT * FROM discussions WHERE book=? AND user=? AND score IS NOT NULL AND state!='deleted'",id,uid)

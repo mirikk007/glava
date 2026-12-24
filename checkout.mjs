@@ -1,6 +1,6 @@
 import {check,valid} from './security.mjs'
 import {enabled} from './operations.mjs'
-import {quote} from './promotions.mjs'
+import {quote,normalizeCode} from './promotions.mjs'
 
 export function migrateCheckout({db,one,tx}){
  if(one('PRAGMA user_version').user_version>=12)return
@@ -62,9 +62,13 @@ export function checkoutAction(ctx){
  const get=id=>one('SELECT * FROM checkouts WHERE id=? AND user=?',id,uid)
  if(action==='cartquote'){
   valid(Array.isArray(p.items)&&p.items.length>0&&p.items.length<=30&&p.items.every(Number.isSafeInteger),'Выберите от 1 до 30 книг')
-  const items=[...new Set(p.items)].sort((a,b)=>a-b).map(key=>{
+  const selected=[...new Set(p.items)].sort((a,b)=>a-b)
+  const code=normalizeCode(p.code)
+  const promoBook=code?one('SELECT book FROM promotions WHERE code=?',code)?.book:null
+  check(!code||selected.includes(promoBook),'Промокод не действует на выбранные книги',409)
+  const items=selected.map(key=>{
    check(one('SELECT book FROM cart WHERE user=? AND book=?',uid,key)&&!owns(uid,key),'Корзина изменилась. Обновите страницу.',409)
-   return saleTerms(ctx,book(key))
+   return saleTerms(ctx,book(key),key===promoBook?code:undefined)
   })
   const total=items.reduce((sum,item)=>sum+item.amount,0),now=Date.now()
   const snapshot=JSON.stringify(items)
@@ -87,7 +91,7 @@ export function checkoutAction(ctx){
  for(const item of JSON.parse(row.items)){
   check(!owns(uid,item.id)&&one('SELECT book FROM cart WHERE user=? AND book=?',uid,item.id),'Состав корзины изменился. Пересчитайте заказ.',409)
   const b=book(item.id)
-  const fresh=saleTerms(ctx,b)
+  const fresh=saleTerms(ctx,b,item.code)
   check(JSON.stringify(fresh)===JSON.stringify(item),'Изменились цена, скидка или график. Пересчитайте заказ.',409)
   createSale(ctx,b,fresh,id)
  }

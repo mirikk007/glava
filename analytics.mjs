@@ -18,9 +18,9 @@ export function analytics(ctx){
  valid(typeof month==='string'&&/^20\d\d-(0[1-9]|1[0-2])$/.test(month),'Выберите месяц')
  if(action==='channelcost'){
   const channel=channelName(p.channel)
-  valid(channel&&Number.isSafeInteger(p.amount)&&p.amount>=0&&p.amount<=1e12,'Проверьте канал и сумму расходов')
+  valid(channel&&Number.isSafeInteger(p.amount)&&p.amount>=0&&p.amount<=1e12*ctx.settlementScale,'Проверьте канал и сумму расходов')
   run('INSERT INTO channel_costs VALUES(?,?,?) ON CONFLICT(month,channel) DO UPDATE SET amount=excluded.amount',month,channel,p.amount)
-  ctx.audit('Расходы на привлечение · '+month+' · '+channel+' · '+p.amount+' коп.','money')
+  ctx.audit('Расходы на привлечение · '+month+' · '+channel+' · '+p.amount+' '+(ctx.settlementScale===1?'коп.':'тийин'),'money')
   return {}
  }
  const days=p.days??30

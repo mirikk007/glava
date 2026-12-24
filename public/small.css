@@ -14,7 +14,7 @@
 @media(max-width:760px){
  body{font-size:15px}.wrap{width:91%}main{padding-top:18px}
  .top{height:auto;flex-wrap:wrap;gap:14px 16px;padding:14px 0}
- .nav{margin-left:auto;gap:16px;flex:1;justify-content:flex-end;min-width:50%}.nav .dark{min-height:38px;padding:0 14px;border-radius:10px;font-size:14px}
+ .nav{margin-left:auto;gap:16px;flex:1;justify-content:flex-end;min-width:50%}.nav .dark{min-height:38px;padding:0 14px;font-size:14px}
  .nav .dark svg,.profile>svg{display:none}
  .brand{font-size:27px;gap:5px}.brand img{width:35px}
  .navitem svg{width:21px;height:21px}

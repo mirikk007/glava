@@ -23,7 +23,7 @@ export function migratePromotions({db,one,tx}){
 
 const liveSpend="SELECT coalesce(sum(discount),0) used FROM orders WHERE promotion=? AND state!='refunded'"
 
-function normalizeCode(raw){
+export function normalizeCode(raw){
  valid(raw==null||typeof raw==='string','Введите промокод')
  const code=(raw??'').trim().toUpperCase()
  valid(!code||/^[A-Z0-9-]{4,24}$/.test(code),'Промокод должен содержать от 4 до 24 латинских букв, цифр или дефисов')
@@ -31,6 +31,18 @@ function normalizeCode(raw){
 }
 
 export function promotionState(ctx,result){
+ const offers=ctx.all(`SELECT p.book,p.percent,p.budget,
+  coalesce((SELECT sum(o.discount) FROM orders o WHERE o.promotion=p.id AND o.state!='refunded'),0) used
+  FROM promotions p WHERE p.state='active' AND p.code IS NULL AND p.expires>?
+  ORDER BY p.percent DESC,p.id`,Date.now())
+ const prices=new Map()
+ for(const offer of offers){
+  const b=result.books.find(b=>b.id===offer.book)
+  if(!b||prices.has(b.id)||b.hidden||['late','stopped'].includes(b.schedule?.state))continue
+  const discount=Math.floor(b.price*offer.percent)
+  if(discount>0&&offer.used+discount<=offer.budget)prices.set(b.id,b.price*100-discount)
+ }
+ for(const b of result.books)if(prices.has(b.id))b.salePrice=prices.get(b.id)
  const staff=ctx.can('promo.prepare')||ctx.can('promo.approve')
  if(staff||ctx.can('book.write')){
   const scope=staff?"p.source='platform'":"p.source='author' AND b.owner=?"
@@ -51,7 +63,7 @@ export function promotionAction(ctx){
   const code=normalizeCode(p.code)
   const percent=p.percent,budget=p.budget,expires=p.expires
   valid(Number.isInteger(percent)&&percent>=1&&percent<=90,'Скидка от 1 до 90%')
-  valid(Number.isSafeInteger(budget)&&budget>=100&&budget<=1000000000,'Бюджет от 1 до 10 000 000 ₽')
+  valid(Number.isSafeInteger(budget)&&budget>=100&&budget<=1000000000*ctx.settlementScale,'Укажите допустимый бюджет скидок')
   const now=Date.now()
   valid(Number.isSafeInteger(expires)&&expires>now&&expires<=now+366*86400000,'Укажите срок действия в пределах года')
   valid(!code||!one('SELECT id FROM promotions WHERE code=?',code),'Такой промокод уже существует')

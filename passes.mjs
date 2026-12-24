@@ -29,6 +29,7 @@ export function passAction(ctx){
  if(!['passdesk','mypass','passquote','passdecline','passpay'].includes(action))return
  const staff=['passdesk','passquote','passdecline'].includes(action)
  requireRight(staff?'pass.manage':'personal.use')
+ if(!staff)check(ctx.role==='reader')
  if(action==='passdesk'||action==='mypass'){
   return all(`SELECT p.*,pay.amount paidAmount,pay.refund_amount refundAmount,r.terms,r.created,o.book source,json_extract(b.live,'$.title') title FROM passes p LEFT JOIN pass_payments pay ON pay.pass=p.id
    JOIN demand_requests r ON r.offer=p.offer AND r.user=p.user JOIN demand_offers o ON o.id=p.offer
@@ -41,7 +42,7 @@ export function passAction(ctx){
  check(row.revision===p.revision&&['new','quoted'].includes(row.state),'Заявка уже изменилась. Обновите страницу.',409)
  let note
  if(action==='passquote'){
-  valid(Number.isSafeInteger(p.price)&&p.price>=100&&p.price<=100000000&&Number.isInteger(p.days)&&p.days>=1&&p.days<=365,'Проверьте цену и срок от 1 до 365 дней')
+  valid(Number.isSafeInteger(p.price)&&p.price>=100&&p.price<=100000000*ctx.settlementScale&&Number.isInteger(p.days)&&p.days>=1&&p.days<=365,'Проверьте цену и срок от 1 до 365 дней')
   valid(Array.isArray(p.books)&&p.books.length>0&&p.books.length<=200&&p.books.every(Number.isSafeInteger),'Выберите от 1 до 200 книг')
   const books=[...new Set(p.books)].map(key=>{
    const b=book(key)

@@ -82,14 +82,14 @@ export function printing(ctx){
    run('UPDATE print_orders SET address=?,item=NULL,shipping=NULL,delivery=NULL WHERE id=?',field(p.address,8,400),id)
   }
   if(op==='quote'){
-   valid(Number.isSafeInteger(p.item)&&p.item>=100&&p.item<=100000000&&Number.isSafeInteger(p.shipping)&&p.shipping>=0&&p.shipping<=10000000,'Проверьте стоимость книги и доставки')
+   valid(Number.isSafeInteger(p.item)&&p.item>=100&&p.item<=100000000*ctx.settlementScale&&Number.isSafeInteger(p.shipping)&&p.shipping>=0&&p.shipping<=10000000*ctx.settlementScale,'Проверьте стоимость книги и доставки')
    const delivery=field(p.delivery,4,200)
    run('UPDATE print_orders SET item=?,shipping=?,delivery=? WHERE id=?',p.item,p.shipping,delivery,id)
-   note='Предложение · книга '+p.item/100+' ₽, доставка '+p.shipping/100+' ₽. '+delivery
+   note='Предложение · книга '+p.item/100+' сум, доставка '+p.shipping/100+' сум. '+delivery
   }
   if(op==='confirm'){
    valid(p.accept===true&&p.total===order.item+order.shipping,'Подтвердите итоговую стоимость и доставку')
-   note='Читатель подтвердил сумму '+p.total/100+' ₽ и условия доставки'
+   note='Читатель подтвердил сумму '+p.total/100+' сум и условия доставки'
   }
   if(op==='reprint')run('UPDATE print_orders SET tracking=NULL WHERE id=?',id)
   if(op==='ship')run('UPDATE print_orders SET tracking=? WHERE id=?',field(p.tracking,3,100),id)

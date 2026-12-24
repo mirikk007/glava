@@ -1,6 +1,6 @@
 {
   "name": "glava",
-  "version": "0.12.0",
+  "version": "0.14.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -9,6 +9,11 @@
   "scripts": {
     "start": "node server.mjs",
     "demo": "node server.mjs --demo",
+    "portals": "node portal-launcher.mjs",
+    "portals:demo": "node portal-launcher.mjs --demo",
+    "demo:paired": "node server.mjs --demo --with-admin",
+    "admin": "node server.mjs --admin",
+    "admin:demo": "node server.mjs --admin --demo",
     "test": "node --test tests.mjs"
   }
 }

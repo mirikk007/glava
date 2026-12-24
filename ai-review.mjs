@@ -22,7 +22,8 @@ export async function analyzeEdition(edition,model,{fetcher=fetch}={}){
  for(const [i,c] of edition.chapters.entries()){
   if(c.scan)await assess(i,1,'Проверь приложенное изображение страницы.',[c.scan.split(',')[1]])
   else{
-   const chars=Array.from(c.text)
+   const cards=i===0&&edition.localized?Object.values(edition.localized).map(v=>v.title+'\n'+v.description):[]
+   const chars=Array.from([c.text,...cards,...Object.entries(c.translations||{}).map(([lang,v])=>lang+' '+v.title+'\n'+v.text)].join('\n'))
    for(let start=0;start<chars.length;start+=5000)await assess(i,start/5000+1,chars.slice(start,start+5200).join(''))
   }
  }

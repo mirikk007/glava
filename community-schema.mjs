@@ -13,7 +13,7 @@ export function chapterKeys(chapters,previous=[]){
    key=match?.key
   }
   free.delete(key)
-  return {title:c.title,text:c.text,key:key||randomUUID()}
+  return {title:c.title,text:c.text,key:key||randomUUID(),...(c.translations?{translations:c.translations}:{})}
  })
 }
 export function migrateCommunity({db,all,run,one,tx}){

@@ -1,4 +1,5 @@
 import {active,effective,check,valid,str,day} from './security.mjs'
+import {accountRights} from './workspaces.mjs'
 import {roles,isStaff} from './public/policy.js'
 export const masked=email=>email?email[0]+'•••@'+email.split('@')[1]:'Демо-профиль'
 const parse=JSON.parse
@@ -8,6 +9,10 @@ const openCase=(ctx,kind,reporter,author,book,details,version=null,previous=null
 const caseRole=kind=>['content','feedback','rebuttal'].includes(kind)?'moderator':'rights'
 const current=(ctx,setting)=>ctx.one('SELECT value FROM options WHERE setting=? ORDER BY id DESC LIMIT 1',setting)?.value
 export const enabled=(ctx,setting)=>current(ctx,setting)!=='off'
+function activeReviewer(ctx,user){
+ const account=ctx.one('SELECT role,blocked,until FROM users WHERE id=?',user)
+ return active(account)&&accountRights(ctx,user,account.role,false).includes('review.claim')
+}
 function usable(ctx,user,role){
  const u=ctx.one('SELECT role,blocked,until FROM users WHERE id=?',user)
  return active(u)&&u.role===role
@@ -29,7 +34,7 @@ export function extendState(ctx,r){
    FROM cases WHERE reporter=? OR (author=? AND post IS NOT NULL AND state='closed') ORDER BY id DESC`,uid,uid,uid,uid)
  }
  if(can('account.manage')){
-  r.users=all(`SELECT u.id,name,role,blocked,verified,until,otp IS NOT NULL mfa,w.user IS NOT NULL staff,
+  r.users=all(`SELECT u.id,name,role,blocked,verified,until,otp IS NOT NULL mfa,w.user IS NOT NULL staff, EXISTS(SELECT 1 FROM platform_owner p WHERE p.user=u.id) superadmin,
    (SELECT count(*) FROM sessions WHERE user=u.id AND expires>?) sessions FROM users u LEFT JOIN workforce w ON w.user=u.id
    WHERE pass IS NOT NULL OR w.user IS NOT NULL OR u.id IN (SELECT user FROM demos) ORDER BY u.id DESC`,now)
   r.appointments=all('SELECT id,target,role,issuer,reason,created,until,expires,approver,state,incident,allow_export FROM appointments WHERE issuer IS NOT NULL ORDER BY id DESC')
@@ -44,7 +49,7 @@ export function extendState(ctx,r){
   r.queue=all("SELECT b.id,b.version,b.draft,b.reviewer,b.owner,b.submitted,u.name author FROM books b JOIN users u ON u.id=b.owner WHERE state='pending' ORDER BY submitted")
    .filter(b=>b.owner!==uid).map(({draft,reviewer,...b})=>{
     const {title,genre,age,cover,price}=parse(draft)
-    return {...b,title,genre,age,cover,price,reviewer:reviewer&&usable(ctx,reviewer,role)?reviewer:null}
+    return {...b,title,genre,age,cover,price,reviewer:reviewer&&activeReviewer(ctx,reviewer)?reviewer:null}
    })
  }
  if(can('license.handle')||can('complaint.handle')){
@@ -59,8 +64,8 @@ export function extendState(ctx,r){
    const {title,genre,cover}=parse(live)
    return {...row,title,genre,cover,available:r.books.some(b=>b.id===row.id&&!b.hidden)}
   })
-  r.schedule=displays
  }
+ if(can('display.schedule'))r.schedule=displays
  if(can('ticket.manage')){
   r.agents=staffList(ctx,role)
   r.inbox=all('SELECT t.*,u.name FROM tickets t JOIN users u ON u.id=t.user ORDER BY t.id DESC')
@@ -94,7 +99,7 @@ export function operations(ctx){
   requireRight('review.claim')
   const b=book(id)
   check(b?.state==='pending'&&b.owner!==uid&&p.version===b.version,'Версия уже изменилась')
-  if(action==='claimreview')check(!usable(ctx,b.reviewer,role),'Уже в работе')
+  if(action==='claimreview')check(!activeReviewer(ctx,b.reviewer),'Уже в работе')
   else check(b.reviewer===uid)
   run('UPDATE books SET reviewer=? WHERE id=?',action==='claimreview'?uid:null,id)
   audit((action==='claimreview'?'Назначена':'Освобождена')+' рукопись №'+id+' v'+b.version,'review');return {}
@@ -209,8 +214,8 @@ export function operations(ctx){
   valid(['hero','shelf'].includes(p.kind)&&str(p.label)&&Array.isArray(p.books)&&p.books.length>=1&&p.books.length<=6,'Выберите от одной до шести книг')
   valid(p.books.every(i=>Number.isInteger(i)&&book(i)&&visible(book(i)))&&new Set(p.books).size===p.books.length,'Нужны разные опубликованные книги')
   valid(Number.isSafeInteger(p.start)&&Number.isSafeInteger(p.end)&&(!p.end||p.end>p.start)&&Number.isInteger(p.priority)&&p.priority>=0&&p.priority<=100,'Проверьте срок и приоритет')
-  const key=run('INSERT INTO displays(kind,label,books,start,end,priority) VALUES(?,?,?,?,?,?)',p.kind,str(p.label,50),JSON.stringify(p.books),p.start,p.end,p.priority).lastInsertRowid
-  audit('Запланирована подборка №'+key,'display');return {}
+  const key=run('INSERT INTO displays(kind,label,books,start,end,priority,description) VALUES(?,?,?,?,?,?,?)',p.kind,str(p.label,50),JSON.stringify(p.books),p.start,p.end,p.priority,str(p.description,600)).lastInsertRowid
+  audit('Запланирована подборка №'+key,'display');return {id:key}
  }
  if(['lookup','supportrefund','resend'].includes(action)){
   requireRight(action==='lookup'?'order.lookup':action==='resend'?'mail.retry':'refund.request')

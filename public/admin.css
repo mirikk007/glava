@@ -1,0 +1,29 @@
+.staff-entry {
+ min-height: 100dvh;
+ display: grid;
+ place-items: center;
+ background: var(--soft);
+ padding: 24px 14px;
+}
+.staff-card {
+ width: min(100%, 420px);
+ min-width: 0;
+ background: var(--bg);
+ padding: clamp(22px, 5vw, 36px);
+ border: 1px solid var(--line);
+ border-radius: var(--radius-dialog);
+ box-shadow: 0 10px 36px #3927100b;
+}
+.staff-card h1 { margin: 30px 0 22px; font-size: 25px; }
+.staff-card p { color: var(--muted); margin-bottom: 24px; }
+.staff-card .text { margin-top: 20px; }
+#staff-error:empty { display: none; }
+#staff-error { margin: 0; }
+.staff-head { display: flex; justify-content: space-between; align-items: center; padding-block: 14px; }
+.staff-head .secondary { min-height: 40px; padding-inline: 14px; }
+@media(max-width: 620px) {
+ .staff-head .row > span { display: none; }
+ .staff-head { padding-block: 10px; }
+}
+/* Sign-in panels for local staff workspaces */
+.staff-login { isolation:isolate }

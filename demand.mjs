@@ -53,7 +53,7 @@ export function demand(ctx){
  if(action==='demandsetup'){
   requireRight('analytics.cost')
   const {kind,price,active,revision}=p,terms=str(p.terms,500)
-  valid(['print','pass'].includes(kind)&&Number.isSafeInteger(price)&&price>=100&&price<=100000000&&terms&&typeof active==='boolean','Укажите формат, условия и цену от 1 ₽')
+  valid(['print','pass'].includes(kind)&&Number.isSafeInteger(price)&&price>=100&&price<=100000000*ctx.settlementScale&&terms&&typeof active==='boolean','Укажите формат, условия и цену от 1 сум')
   const b=book(id)
   check(b?.live&&(!active||visible(b)),'Для публикации предложения нужна книга на витрине')
   const days=p.days??30

@@ -16,24 +16,35 @@ export const scopes={
 export const staffRoles=Object.keys(roles).slice(4)
 export const critical=['admin','finance','controller','rights']
 export const isStaff=role=>staffRoles.includes(role)
+export const delegable=[
+ 'directory.read','orders.inspect','manuscript.read','manuscript.edit','display.edit','display.schedule',
+ 'genres.edit','banner.manage','analytics.read','analytics.cost','payment.read','reconcile.read',
+ 'review.claim','review.read','review.decide','review.hold','ticket.manage','ticket.reply','order.lookup',
+ 'print.manage','pass.manage','audit.read'
+]
 export const policy={
  guest:['catalog.read','rights.report'],reader:['rating.own','comment.own','author.follow','personal.use','order.buy','issue.report'],
  author:['book.write','income.read'],seller:['promo.own','book.sell','income.request'],
- editor:['display.edit','display.schedule','genres.edit'],
+ editor:['banner.manage','display.edit','display.schedule','genres.edit'],
  moderator:['review.claim','review.read','review.decide','review.hold','complaint.handle'],
  rights:['serial.manage','license.handle','case.handle','appeal.handle'],
  support:['pass.manage','print.manage','ticket.reply','ticket.manage','order.lookup','refund.request','mail.retry'],
  finance:['analytics.read','analytics.cost','promo.prepare','payment.read','payment.prepare','reconcile.read'],
  controller:['promo.approve','payment.read','payment.approve','reconcile.read'],
- admin:['account.manage','session.revoke','role.invite','role.assign','role.confirm','role.revoke','settings.manage','access.log'],
+ admin:['directory.read','orders.inspect','manuscript.read','manuscript.edit','account.manage','session.revoke','role.confirm','role.revoke','settings.manage','access.log'],
  auditor:['analytics.read','audit.read','reconcile.read']
 }
-export function permissions(role){
+export function permissions(role,superadmin=false){
  const own=policy[role]||[]
+ if(role==='admin'&&superadmin)return [...policy.guest,...own,'role.invite','role.assign','banner.manage']
  if(isStaff(role))return [...policy.guest,...own]
  return Object.keys(roles).slice(0,Object.keys(roles).indexOf(role)+1).flatMap(k=>policy[k])
 }
 export const descriptions={
+ 'directory.read':'Карточки читателей и авторов','orders.inspect':'Реестр электронных и почтовых заказов',
+ 'manuscript.read':'Просмотр рукописей','manuscript.edit':'Правка черновиков',
+
+ 'banner.manage':'Оформление и запуск рекламных баннеров',
  'pass.manage':'Обработка заявок на абонемент',
  'print.manage':'Обработка печатных заказов',
  'analytics.read':'Аналитика привлечения и продаж','analytics.cost':'Учёт расходов на привлечение',
